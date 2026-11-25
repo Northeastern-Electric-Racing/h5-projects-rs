@@ -197,7 +197,7 @@ pub async fn fault_task() {
             }
             Either3::Third(_) => {}
         };
-        can::OUTGOING.send(faults.as_can_frame()).await;
+        can::send_outgoing(faults.as_can_frame());
     }
 }
 

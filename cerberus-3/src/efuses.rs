@@ -528,7 +528,7 @@ pub async fn efuse_task(pins: EfusePins) {
 
         // send out CAN message for each EFUSE
         for efuse in &efuses {
-            can::OUTGOING.send(efuse.to_frame(&adc)).await;
+            can::send_outgoing(efuse.to_frame(&adc));
         }
 
         Timer::after(EFUSE_PERIOD).await;

@@ -791,15 +791,9 @@ pub async fn pedals_task(r: analog::AdcPedalsResources) -> ! {
         *LOCK_MUTEX.lock().await = drive_lock;
 
         if last_can_send_time.elapsed() >= Duration::from_millis(100) {
-            can::OUTGOING
-                .send(pedal_data.to_volt_frame().to_can_frame())
-                .await;
-            can::OUTGOING
-                .send(pedal_data.to_per_frame().to_can_frame())
-                .await;
-            can::OUTGOING
-                .send(drive_lock.to_locks_frame().to_can_frame())
-                .await;
+            can::send_outgoing(pedal_data.to_volt_frame().to_can_frame());
+            can::send_outgoing(pedal_data.to_per_frame().to_can_frame());
+            can::send_outgoing(drive_lock.to_locks_frame().to_can_frame());
 
             last_can_send_time = Instant::now();
         }

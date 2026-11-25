@@ -83,8 +83,8 @@ pub async fn report_shutdown_task(pins: ShutdownInputs) {
         let bms_status = cangen::BmsShutdownStatusAsReportedByVcu::new()
             .with_bms_shutdown_as_reported_by_vcu(bms_shutdown);
 
-        can::OUTGOING.send(shutdown_pins.to_can_frame()).await;
-        can::OUTGOING.send(bms_status.to_can_frame()).await;
+        can::send_outgoing(shutdown_pins.to_can_frame());
+        can::send_outgoing(bms_status.to_can_frame());
 
         ticker.next().await;
     }

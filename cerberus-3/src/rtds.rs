@@ -236,7 +236,7 @@ pub async fn rtds_task(pin: Peri<'static, peripherals::PD2>) {
                     .with_pin_state(u8::from(is_pin_on()))
                     .with_reverse_state(u8::from(is_reversing()))
                     .with_sounding_state(u8::from(is_sounding()));
-                can::OUTGOING.send(rtds_pins.to_can_frame()).await;
+                can::send_outgoing(rtds_pins.to_can_frame());
             }
         }
     }
