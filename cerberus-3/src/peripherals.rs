@@ -23,6 +23,8 @@ use uom::si::f32::{ElectricPotential, Ratio, ThermodynamicTemperature};
 use uom::si::ratio::percent;
 use uom::si::thermodynamic_temperature::degree_celsius;
 
+use crate::ethernet::PubTopic;
+use crate::{can, ethernet};
 use crate::ethernet::Topic;
 use crate::faults::{self, Fault};
 use crate::{adc, can, ethernet};
@@ -197,6 +199,7 @@ pub async fn spi_peripherals_task(r: SPI2Resources) -> ! {
                     .to_can_frame(),
             );
 
+            ethernet::try_publish(PubTopic::Acceleration, [x, y, z]);
             ethernet::try_publish(Topic::Acceleration, [x, y, z]);
         } else {
             faults::trigger_fault(faults::Fault::IMU_ACCEL_FAULT);
@@ -217,6 +220,7 @@ pub async fn spi_peripherals_task(r: SPI2Resources) -> ! {
                     .to_can_frame(),
             );
 
+            ethernet::try_publish(PubTopic::Gyro, [x, y, z]);
             ethernet::try_publish(Topic::Gyro, [x, y, z]);
         } else {
             faults::trigger_fault(faults::Fault::IMU_GYRO_FAULT);
