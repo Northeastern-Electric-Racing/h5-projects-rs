@@ -1,12 +1,12 @@
 //! Handles sending and receiving data from the motor controller over CAN.
 //! Also holds the buffer to smooth out acceleration and regen commands.
 
+use core::cell::RefCell;
 use core::f32::consts::PI;
-use core::sync::atomic::{AtomicBool, AtomicU16};
+
 use cangen::ToCanFrame;
-use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
-use embassy_time::Duration;
+use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use uom::ConstZero;
 use uom::si::electric_current::ampere;
 use uom::si::f32::{AngularVelocity, Torque, Velocity};
@@ -15,13 +15,7 @@ use uom::si::length::inch;
 use uom::si::torque::newton_meter;
 
 use crate::can;
-const MOTOR_TEMP_SENSOR_MAX: f32 = 125.0;
-const MOTOR_TEMP_SENSOR_FAULT_TIMEOUT: Duration = Duration::from_secs(5);
-const MOTOR_TEMP_SENSOR_PERIOD: Duration = Duration::from_millis(100);
 
-static MOTOR_TEMP: AtomicU16 = AtomicU16::new(0);
-static CONTROLLER_TEMP: AtomicU16 = AtomicU16::new(0);
-static MOTOR_TEMP_SENSOR_FAULT: AtomicBool = AtomicBool::new(false);
 pub const SAMPLES: usize = 3;
 pub const POLE_PAIRS: f32 = 10.0;
 pub const GEAR_RATIO: f32 = 39.0 / 13.0;
@@ -47,12 +41,13 @@ impl DtiState {
     }
 }
 
+/// Moving-average filter for torque and regen commands sent to the motor controller.
 #[derive(Debug, Clone, Copy)]
 pub struct FilterState {
-    pub torque_buf: [f32; SAMPLES],
-    pub torque_idx: usize,
-    pub regen_buf: [f32; SAMPLES],
-    pub regen_idx: usize,
+    torque_buf: [f32; SAMPLES],
+    torque_idx: usize,
+    regen_buf: [f32; SAMPLES],
+    regen_idx: usize,
 }
 
 impl FilterState {
@@ -66,29 +61,37 @@ impl FilterState {
     }
 
     /// Store a torque sample and return the average of the buffer.
-    pub fn push_torque(&mut self, sample: f32) -> f32 {
+    fn push_torque(&mut self, sample: f32) -> f32 {
         self.torque_buf[self.torque_idx] = sample;
         self.torque_idx = (self.torque_idx + 1) % SAMPLES;
         self.torque_buf.iter().sum::<f32>() / SAMPLES as f32
     }
 
     /// Store a regen sample and return the average of the buffer.
-    pub fn push_regen(&mut self, sample: f32) -> f32 {
+    fn push_regen(&mut self, sample: f32) -> f32 {
         self.regen_buf[self.regen_idx] = sample;
         self.regen_idx = (self.regen_idx + 1) % SAMPLES;
         self.regen_buf.iter().sum::<f32>() / SAMPLES as f32
     }
 }
 
-/// Shared filter state, initialised to zero.
-pub static FILTER_STATE: BlockingMutex<ThreadModeRawMutex, FilterState> = BlockingMutex::new(FilterState::new());
+fn send_drive_enable() {
+    can::send_outgoing(
+        cangen::DriveEnableCommand::new()
+            .with_drive_enable(!cfg!(feature = "tsms_overide") as u8)
+            .to_can_frame(),
+    );
+}
 
-/// Shared DTI state, initialised to zero.
-pub static DTI_STATE: BlockingMutex<ThreadModeRawMutex, DtiState> = BlockingMutex::new(DtiState::new());
+/// Shared filter state, initialized to zero.
+static FILTER_STATE: BlockingMutex<ThreadModeRawMutex, RefCell<FilterState>> =
+    BlockingMutex::new(RefCell::new(FilterState::new()));
 
-pub async fn set_torque(torque: Torque) {
+/// Filter `torque` and send it to the motor controller as an AC current command.
+/// A zero torque request bypasses the filter and is sent immediately.
+pub fn set_torque(torque: Torque) {
     let tq = torque.get::<newton_meter>();
-    let mut average = FILTER_STATE.lock().await.push_torque(tq);
+    let mut average = FILTER_STATE.lock(|f| f.borrow_mut().push_torque(tq));
 
     if tq == 0.0 {
         average = 0.0;
@@ -96,11 +99,7 @@ pub async fn set_torque(torque: Torque) {
 
     let ac_current = average / KT * 1.414; //1.414 is the sqrt of 2
 
-    can::send_outgoing(
-        cangen::DriveEnableCommand::new()
-            .with_drive_enable(!cfg!(feature = "tsms_overide") as u8)
-            .to_can_frame(),
-    );
+    send_drive_enable();
     can::send_outgoing(
         cangen::AcCurrentCommand::new()
             .with_current_target_ac(ac_current)
@@ -108,15 +107,12 @@ pub async fn set_torque(torque: Torque) {
     );
 }
 
-pub async fn set_regen(regen: ElectricCurrent) {
+/// Filter `regen` and send it to the motor controller as a brake current command.
+pub fn set_regen(regen: ElectricCurrent) {
     let rg = regen.get::<ampere>();
-    let average = FILTER_STATE.lock().await.push_regen(rg);
+    let average = FILTER_STATE.lock(|f| f.borrow_mut().push_regen(rg));
 
-    can::send_outgoing(
-        cangen::DriveEnableCommand::new()
-            .with_drive_enable(!cfg!(feature = "tsms_overide") as u8)
-            .to_can_frame(),
-    );
+    send_drive_enable();
     can::send_outgoing(
         cangen::BrakeCurrentCommand::new()
             .with_brake_ac_current(average)
@@ -124,47 +120,51 @@ pub async fn set_regen(regen: ElectricCurrent) {
     );
 }
 
-pub async fn get_rpm() -> AngularVelocity {
-    DTI_STATE.lock().await.rpm
+/// Shared DTI state, initialized to zero.
+pub static DTI_STATE: BlockingMutex<ThreadModeRawMutex, RefCell<DtiState>> =
+    BlockingMutex::new(RefCell::new(DtiState::new()));
+
+pub fn get_rpm() -> AngularVelocity {
+    DTI_STATE.lock(|s| s.borrow().rpm)
 }
 
-pub async fn get_ac_current() -> ElectricCurrent {
-    DTI_STATE.lock().await.ac_current
+pub fn get_ac_current() -> ElectricCurrent {
+    DTI_STATE.lock(|s| s.borrow().ac_current)
 }
 
-pub async fn get_dc_current() -> ElectricCurrent {
-    DTI_STATE.lock().await.dc_current
+pub fn get_dc_current() -> ElectricCurrent {
+    DTI_STATE.lock(|s| s.borrow().dc_current)
 }
 
-pub async fn get_controller_temp() -> Temperature {
-    DTI_STATE.lock().await.controller_temp
+pub fn get_controller_temp() -> Temperature {
+    DTI_STATE.lock(|s| s.borrow().controller_temp)
 }
 
-pub async fn get_motor_temp() -> Temperature {
-    DTI_STATE.lock().await.motor_temp
+pub fn get_motor_temp() -> Temperature {
+    DTI_STATE.lock(|s| s.borrow().motor_temp)
 }
 
-pub async fn get_velocity() -> Velocity {
+pub fn get_velocity() -> Velocity {
     let circumference_m = Length::new::<inch>(TIRE_DIAMETER_INCHES) * PI;
-    circumference_m * get_rpm().await / GEAR_RATIO / 60.0
+    circumference_m * get_rpm() / GEAR_RATIO / 60.0
 }
 
-pub async fn set_rpm(rpm: AngularVelocity) {
-    DTI_STATE.lock().await.rpm = rpm
+pub fn set_rpm(rpm: AngularVelocity) {
+    DTI_STATE.lock(|s| s.borrow_mut().rpm = rpm);
 }
 
-pub async fn set_ac_current(ac_current: ElectricCurrent) {
-    DTI_STATE.lock().await.ac_current = ac_current
+pub fn set_ac_current(ac_current: ElectricCurrent) {
+    DTI_STATE.lock(|s| s.borrow_mut().ac_current = ac_current);
 }
 
-pub async fn set_dc_current(dc_current: ElectricCurrent) {
-    DTI_STATE.lock().await.dc_current = dc_current
+pub fn set_dc_current(dc_current: ElectricCurrent) {
+    DTI_STATE.lock(|s| s.borrow_mut().dc_current = dc_current);
 }
 
-pub async fn set_controller_temp(controller_temp: Temperature) {
-    DTI_STATE.lock().await.controller_temp = controller_temp
+pub fn set_controller_temp(controller_temp: Temperature) {
+    DTI_STATE.lock(|s| s.borrow_mut().controller_temp = controller_temp);
 }
 
-pub async fn set_motor_temp(motor_temp: Temperature) {
-    DTI_STATE.lock().await.motor_temp = motor_temp
+pub fn set_motor_temp(motor_temp: Temperature) {
+    DTI_STATE.lock(|s| s.borrow_mut().motor_temp = motor_temp);
 }

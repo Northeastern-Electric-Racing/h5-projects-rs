@@ -4,7 +4,6 @@
 //! The efuse condition can also be updated using update_control_state
 //! via Efuses::send_command (by CAN through cansend or Argos).
 
-use core::sync::atomic::AtomicBool;
 use cangen::ToCanFrame;
 use defmt::debug;
 use embassy_stm32::can::Frame;
@@ -209,8 +208,6 @@ const COOLING_OFF_TEMP: f32 = 40.0;
 const PUMP_SWITCH_INTERVAL: Duration = Duration::from_secs(5);
 const MOTOR_TEMP_SENSOR_MAX: f32 = 125.0;
 const MOTOR_TEMP_SENSOR_FAULT_TIMEOUT: Duration = Duration::from_secs(5);
-
-static MOTOR_TEMP_SENSOR_FAULT: AtomicBool = AtomicBool::new(false);
 
 impl Efuse {
     pub fn new(
@@ -444,8 +441,8 @@ impl Efuse {
                     value2: || COOLING_OFF_TEMP,
                     operation: PredicateOperation::LEQ,
                 }),
-                frame_for::<cangen::SpareEfuse>,
-            ),
+                frame_for::<cangen::SpareEfuse>, 
+            ).with_min_switch_interval(PUMP_SWITCH_INTERVAL),
         ]
     }
 
@@ -530,6 +527,26 @@ pub async fn efuse_task(pins: EfusePins) {
         for efuse in &efuses {
             can::send_outgoing(efuse.to_frame(&adc));
         }
+
+        can::send_outgoing(
+            cangen::DtiMotorTempAsReportedByVcu::new()
+                .with_temp(dti::get_motor_temp().get::<degree_celsius>())
+                .to_can_frame(),
+        );
+        can::send_outgoing(
+            cangen::DtiControllerTempAsReportedByVcu::new()
+                .with_temp(dti::get_controller_temp().get::<degree_celsius>())
+                .to_can_frame(),
+        );
+        can::send_outgoing(
+            cangen::BmsBattboxTempAsReportedByVcu::new()
+                .with_temp(bms::get_battery_box_temp().get::<degree_celsius>())
+                .to_can_frame(),
+        );
+        can::send_outgoing(cangen::BrakeStateAsReportedByVcu::new()
+            .with_brake_state(pedals::get_brake_pressed())
+            .to_can_frame()
+        );
 
         Timer::after(EFUSE_PERIOD).await;
     }

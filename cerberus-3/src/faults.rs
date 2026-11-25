@@ -190,7 +190,7 @@ pub async fn fault_task() {
             Either3::Second(newfault) => {
                 faults.set_fault(newfault);
                 if faults.critical_fault_present()
-                    && statemachine::get_func_state().await != statemachine::FuncState::Faulted
+                    && statemachine::get_func_state() != statemachine::FuncState::Faulted
                 {
                     statemachine::set_fault_state().await;
                 }
