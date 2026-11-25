@@ -127,24 +127,20 @@ pub async fn i2c_peripherals_task(r: I2C2Resources) {
             continue;
         }
 
-        can::OUTGOING
-            .send(
-                cangen::TemperatureSensor::new()
-                    .with_vcu_temperature(temperature)
-                    .with_vcu_humidity(humidity)
-                    .to_can_frame(),
-            )
-            .await;
+        can::send_outgoing(
+            cangen::TemperatureSensor::new()
+                .with_vcu_temperature(temperature)
+                .with_vcu_humidity(humidity)
+                .to_can_frame(),
+        );
 
         let pwm = (temperature - 20f32) / (40f32 - 20f32) * 100f32; // 20-40C maps to 0-100% PWM
 
-        can::OUTGOING
-            .send(
-                cangen::LvBoxFanPwm::new()
-                    .with_fan_pwm_percentage(pwm.clamp(0.0, 100.0) as u8)
-                    .to_can_frame(),
-            )
-            .await;
+        can::send_outgoing(
+            cangen::LvBoxFanPwm::new()
+                .with_fan_pwm_percentage(pwm.clamp(0.0, 100.0) as u8)
+                .to_can_frame(),
+        );
     }
 }
 
@@ -180,7 +176,7 @@ pub async fn spi_peripherals_task(r: SPI2Resources) -> ! {
                 .with_imu_accelerometer_x(x)
                 .with_imu_accelerometer_y(y)
                 .with_imu_accelerometer_z(z);
-            can::OUTGOING.send(frame.to_can_frame()).await;
+            can::send_outgoing(frame.to_can_frame());
 
             ethernet::try_publish(Topic::Acceleration, [x, y, z]);
         } else {
@@ -198,7 +194,7 @@ pub async fn spi_peripherals_task(r: SPI2Resources) -> ! {
                 .with_imu_gyro_x(x)
                 .with_imu_gyro_y(y)
                 .with_imu_gyro_z(z);
-            can::OUTGOING.send(frame.to_can_frame()).await;
+            can::send_outgoing(frame.to_can_frame());
 
             ethernet::try_publish(Topic::Gyro, [x, y, z]);
         } else {

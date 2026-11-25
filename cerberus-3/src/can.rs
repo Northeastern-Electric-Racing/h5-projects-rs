@@ -2,8 +2,12 @@
 //! parsing of incoming messages. The CAN bus is
 //! used to communicate with the BMS, Lightning, and
 //! other devices on the vehicle.
+//! <br>
+//! use ``send_outgoing`` to send a message on the CAN bus, and
+//! use the ``can_inbox_task`` to receive messages from the CAN bus.
 
 use crate::bms::{PrechargeState, set_precharge_state};
+use crate::faults::trigger_fault;
 use crate::{bms, buttons, dti, efuses, faults, lightning, rtds, shutdown};
 use can_handler::{ExtFilter, NerCan, StdFilter};
 use cangen::{CanMessage, Msg};
@@ -14,7 +18,8 @@ use embassy_stm32::can::{CanConfigurator, CanRx, CanTx};
 use embassy_stm32::can::{IT0InterruptHandler, IT1InterruptHandler};
 use embassy_stm32::{Peri, bind_interrupts, peripherals};
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
-use embassy_sync::channel::Channel;
+use embassy_sync::channel::{Channel, DynamicReceiver, DynamicSender};
+use embassy_time::{Duration, WithTimeout};
 use uom::si::angular_velocity::revolution_per_minute;
 use uom::si::electric_current::ampere;
 use uom::si::f32::{AngularVelocity, ElectricCurrent, ThermodynamicTemperature as Temperature};
@@ -29,9 +34,9 @@ bind_interrupts!(struct Irqs {
 pub const CHANNEL_SIZE: usize = 256;
 
 /// Frames received off the bus, waiting to be parsed by the rest of the program.
-pub static INCOMING: Channel<ThreadModeRawMutex, Frame, CHANNEL_SIZE> = Channel::new();
+static INCOMING: Channel<ThreadModeRawMutex, Frame, CHANNEL_SIZE> = Channel::new();
 /// Frames queued by the program, waiting to go out on the bus.
-pub static OUTGOING: Channel<ThreadModeRawMutex, Frame, CHANNEL_SIZE> = Channel::new();
+static OUTGOING: Channel<ThreadModeRawMutex, Frame, CHANNEL_SIZE> = Channel::new();
 
 /// Peripherals the CAN bus is wired to.
 pub struct CanPins {
@@ -41,7 +46,15 @@ pub struct CanPins {
 }
 
 /// initializes FDCAN peripheral and returns the split CanTx and CanRx structs
-pub fn init(pins: CanPins) -> (CanTx<'static>, CanRx<'static>) {
+pub fn init(
+    pins: CanPins,
+) -> (
+    CanTx<'static>,
+    CanRx<'static>,
+    DynamicReceiver<'static, Frame>,
+    DynamicSender<'static, Frame>,
+    DynamicSender<'static, Frame>,
+) {
     let configurator = CanConfigurator::new(pins.can, pins.rx, pins.tx, Irqs);
 
     const SLOT_1: StdFilter = StdFilter {
@@ -129,7 +142,19 @@ pub fn init(pins: CanPins) -> (CanTx<'static>, CanRx<'static>) {
         ]);
     let (tx, rx, _props) = can.start();
 
-    (tx, rx)
+    (
+        tx,
+        rx,
+        OUTGOING.dyn_receiver(),
+        OUTGOING.dyn_sender(),
+        INCOMING.dyn_sender(),
+    )
+}
+
+pub fn send_outgoing(frame: Frame) {
+    if OUTGOING.try_send(frame).is_err() {
+        trigger_fault(faults::Fault::CAN_OUTGOING_FAULT);
+    }
 }
 
 #[embassy_executor::task]
@@ -137,7 +162,14 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
     use crate::efuses::EfuseId::*;
 
     loop {
-        let frame = INCOMING.receive().await;
+        let Ok(frame) = INCOMING
+            .receive()
+            .with_timeout(Duration::from_millis(1000))
+            .await
+        else {
+            trigger_fault(faults::Fault::CAN_INCOMING_FAULT);
+            continue;
+        };
         match Msg::decode(&frame) {
             Some(Msg::VcuBootRequest(_)) => {
                 if boot_control::is_valid_request(frame.data()) {

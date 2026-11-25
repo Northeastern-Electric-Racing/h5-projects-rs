@@ -2,12 +2,12 @@
 //! Performance, Efficiency, Faulted) and the NERO dash menu position
 //! (`NeroMenu`), and arbitrates transitions between them.
 
-use crate::faults;
 use crate::pedals::{
     get_accel_pressed, get_brake_pressed, get_launch_control_enabled, get_torque_limit,
 };
 use crate::rtds;
 use crate::shutdown::{self, BmsShutdownState};
+use crate::{can, faults};
 use cangen::ToCanFrame;
 use defmt::{bitflags, debug, info, warn};
 use embassy_futures::select::{Either3, select3};
@@ -392,8 +392,6 @@ pub async fn statemachine_task(mcu_pin: Peri<'static, PG15>) -> ! {
 
         faults::set_mcu_fault(&mut mcu_output, state.state == FuncState::Faulted);
         *STATE_MUTEX.lock().await = state; // Copy the edited state into the readable mutex
-        crate::can::OUTGOING
-            .send(state.to_frame().to_can_frame())
-            .await;
+        can::send_outgoing(state.to_frame().to_can_frame());
     }
 }

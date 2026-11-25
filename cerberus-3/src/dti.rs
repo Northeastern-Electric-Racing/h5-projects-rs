@@ -96,40 +96,32 @@ pub async fn set_torque(torque: Torque) {
 
     let ac_current = average / KT * 1.414; //1.414 is the sqrt of 2
 
-    can::OUTGOING
-        .send(
-            cangen::DriveEnableCommand::new()
-                .with_drive_enable(!cfg!(feature = "tsms_overide") as u8)
-                .to_can_frame(),
-        )
-        .await;
-    can::OUTGOING
-        .send(
-            cangen::AcCurrentCommand::new()
-                .with_current_target_ac(ac_current)
-                .to_can_frame(),
-        )
-        .await;
+    can::send_outgoing(
+        cangen::DriveEnableCommand::new()
+            .with_drive_enable(!cfg!(feature = "tsms_overide") as u8)
+            .to_can_frame(),
+    );
+    can::send_outgoing(
+        cangen::AcCurrentCommand::new()
+            .with_current_target_ac(ac_current)
+            .to_can_frame(),
+    );
 }
 
 pub async fn set_regen(regen: ElectricCurrent) {
     let rg = regen.get::<ampere>();
     let average = FILTER_STATE.lock().await.push_regen(rg);
 
-    can::OUTGOING
-        .send(
-            cangen::DriveEnableCommand::new()
-                .with_drive_enable(!cfg!(feature = "tsms_overide") as u8)
-                .to_can_frame(),
-        )
-        .await;
-    can::OUTGOING
-        .send(
-            cangen::BrakeCurrentCommand::new()
-                .with_brake_ac_current(average)
-                .to_can_frame(),
-        )
-        .await;
+    can::send_outgoing(
+        cangen::DriveEnableCommand::new()
+            .with_drive_enable(!cfg!(feature = "tsms_overide") as u8)
+            .to_can_frame(),
+    );
+    can::send_outgoing(
+        cangen::BrakeCurrentCommand::new()
+            .with_brake_ac_current(average)
+            .to_can_frame(),
+    );
 }
 
 pub async fn get_rpm() -> AngularVelocity {
