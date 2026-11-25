@@ -181,14 +181,14 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
             }
             Some(Msg::LightningPulseMessage(_)) => lightning::lightning_handle_pulse_message(),
             Some(Msg::CellTemperatures(m)) => {
-                bms::set_battery_box_temp(Temperature::new::<degree_celsius>(m.avg_val())).await
+                bms::set_battery_box_temp(Temperature::new::<degree_celsius>(m.avg_val()))
             }
             Some(Msg::PrechargeStatus(m)) => match PrechargeState::try_from(m.precharge_status()) {
                 Ok(state) => set_precharge_state(state),
                 Err(e) => debug!("Unknown precharge state: {}", e),
             },
             Some(Msg::ShutdownAsReadByBms(m)) => {
-                shutdown::update_bms_shutdown(m.shutdown_state().into()).await
+                shutdown::update_bms_shutdown(m.shutdown_state().into())
             }
             Some(Msg::MaxDcCurrentCommand(_)) => bms::bms_handle_dcl_message(),
 
@@ -197,19 +197,17 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
                 dti::set_rpm(AngularVelocity::new::<revolution_per_minute>(
                     m.erpm() as f32 / dti::POLE_PAIRS,
                 ))
-                .await
             }
             Some(Msg::TempsFaultCodeStatus(m)) => {
                 if m.motor_temp() > 125.0 {
                     faults::trigger_fault(faults::Fault::MOTOR_TEMP_SENSOR_FAULT);
                 }
-                dti::set_motor_temp(Temperature::new::<degree_celsius>(m.motor_temp())).await;
-                dti::set_controller_temp(Temperature::new::<degree_celsius>(m.controller_temp()))
-                    .await;
+                dti::set_motor_temp(Temperature::new::<degree_celsius>(m.motor_temp()));
+                dti::set_controller_temp(Temperature::new::<degree_celsius>(m.controller_temp()));
             }
             Some(Msg::CurrentsStatus(m)) => {
-                dti::set_ac_current(ElectricCurrent::new::<ampere>(m.ac_current())).await;
-                dti::set_dc_current(ElectricCurrent::new::<ampere>(m.dc_current())).await;
+                dti::set_ac_current(ElectricCurrent::new::<ampere>(m.ac_current()));
+                dti::set_dc_current(ElectricCurrent::new::<ampere>(m.dc_current()));
             }
 
             Some(Msg::DashboardEfuseState(m)) => efuses::send_command(EfuseDashboard, m.state()),

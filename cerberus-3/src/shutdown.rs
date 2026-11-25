@@ -29,7 +29,7 @@ impl From<bool> for BmsShutdownState {
 /// default state is false (open) until BMS confirms that shutdown is false (closed)
 static BMS_SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
-pub async fn update_bms_shutdown(state: BmsShutdownState) {
+pub fn update_bms_shutdown(state: BmsShutdownState) {
     BMS_SHUTDOWN.store(state == BmsShutdownState::Closed, Ordering::Relaxed);
 }
 

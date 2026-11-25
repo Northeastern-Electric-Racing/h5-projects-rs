@@ -172,11 +172,10 @@ pub async fn spi_peripherals_task(r: SPI2Resources) -> ! {
                 accel.z.get::<milligravity>(),
             );
 
-            let frame = cangen::ImuAccelerometer::new()
+            can::send_outgoing(cangen::ImuAccelerometer::new()
                 .with_imu_accelerometer_x(x)
                 .with_imu_accelerometer_y(y)
-                .with_imu_accelerometer_z(z);
-            can::send_outgoing(frame.to_can_frame());
+                .with_imu_accelerometer_z(z).to_can_frame());
 
             ethernet::try_publish(Topic::Acceleration, [x, y, z]);
         } else {
@@ -190,11 +189,10 @@ pub async fn spi_peripherals_task(r: SPI2Resources) -> ! {
                 ang_vel.yaw_rate.get::<millidegree_per_second>(),
             );
 
-            let frame = cangen::ImuGyro::new()
+            can::send_outgoing(cangen::ImuGyro::new()
                 .with_imu_gyro_x(x)
                 .with_imu_gyro_y(y)
-                .with_imu_gyro_z(z);
-            can::send_outgoing(frame.to_can_frame());
+                .with_imu_gyro_z(z).to_can_frame());
 
             ethernet::try_publish(Topic::Gyro, [x, y, z]);
         } else {

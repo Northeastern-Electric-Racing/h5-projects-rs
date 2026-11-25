@@ -2,30 +2,34 @@
 //! Performance, Efficiency, Faulted) and the NERO dash menu position
 //! (`NeroMenu`), and arbitrates transitions between them.
 
-use crate::pedals::{
-    get_accel_pressed, get_brake_pressed, get_launch_control_enabled, get_torque_limit,
-};
-use crate::rtds;
-use crate::shutdown::{self, BmsShutdownState};
-use crate::{can, faults};
+use crate::pedals::get_accel_pressed;
+use crate::pedals::get_brake_pressed;
+use crate::pedals::get_launch_control_enabled;
+use crate::pedals::get_torque_limit;
+use crate::{shutdown, can, faults, dti, rtds};
 use cangen::ToCanFrame;
+use core::cell::Cell;
 use defmt::{bitflags, debug, info, warn};
 use embassy_futures::select::{Either3, select3};
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::{Level, Output, Speed};
 use embassy_stm32::peripherals::PG15;
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, Instant, Timer};
+use uom::si::f32::Velocity;
 use uom::si::ratio::percent;
+use uom::si::velocity::mile_per_hour;
 use variant_count::VariantCount;
+use crate::shutdown::BmsShutdownState;
 
 const STATE_TRANSITION_QUEUE_SIZE: usize = 4;
 const STATE_TRANSITION_ERROR_CLEAR_TIMEOUT: Duration = Duration::from_millis(3000);
 const SEND_NERO_TIMEOUT: Duration = Duration::from_millis(200);
 
-static STATE_MUTEX: Mutex<ThreadModeRawMutex, CerberusState> = Mutex::new(CerberusState::INIT);
+static STATE_MUTEX: Mutex<ThreadModeRawMutex, Cell<CerberusState>> =
+    Mutex::new(Cell::new(CerberusState::INIT));
 static TRANSITION_QUEUE: Channel<
     ThreadModeRawMutex,
     TransitionCommands,
@@ -120,10 +124,6 @@ bitflags!(
 
 fn get_traction_control() -> bool {
     false
-}
-
-fn get_mph() -> f32 {
-    0.0f32
 }
 
 // ---------------------------------------------------------------------------
@@ -266,7 +266,7 @@ impl CerberusState {
                     return Err(());
                 }
 
-                if get_mph() >= 1.0f32 {
+                if dti::get_velocity() >= Velocity::new::<mile_per_hour>(1.0) {
                     self.set_error(TransitionError::ENTER_GAMES_WHILE_MOVING);
                     return Err(());
                 }
@@ -288,7 +288,7 @@ impl CerberusState {
             TransitionCommands::DECREMENT => self.transition_nero_state(self.nero_menu.prev()),
             TransitionCommands::SELECT => self.select(),
             TransitionCommands::HOME => {
-                if get_mph() > 0.1f32 {
+                if dti::get_velocity() >= Velocity::new::<mile_per_hour>(0.1) {
                     return Err(());
                 }
 
@@ -308,11 +308,9 @@ impl CerberusState {
         cangen::CarState::new()
             .with_home_mode(u8::from(self.home_mode))
             .with_nero_index(self.nero_menu as u8)
-            .with_car_speed(get_mph())
-            .with_tsms(shutdown::get_shutdown_state() == BmsShutdownState::Closed)
+            .with_car_speed(dti::get_velocity().get::<mile_per_hour>())
+            .with_tsms(shutdown::get_shutdown_state() == shutdown::BmsShutdownState::Closed)
             .with_torque_limit_percentage(get_torque_limit().get::<percent>())
-            // Same expression as the C (`functional != F_REVERSE`). Verify against
-            // the CAN definition if the dash shows reverse inverted.
             .with_reverse(self.state != FuncState::Reverse)
             .with_launch_control(get_launch_control_enabled())
             .with_functional_state(self.state as u8)
@@ -321,16 +319,16 @@ impl CerberusState {
     }
 }
 
-pub(crate) async fn get_func_state() -> FuncState {
-    STATE_MUTEX.lock().await.state
+pub(crate) fn get_func_state() -> FuncState {
+    STATE_MUTEX.lock(|s| s.get().state)
 }
 
-pub(crate) async fn get_nero_menu() -> NeroMenu {
-    STATE_MUTEX.lock().await.nero_menu
+pub(crate) fn get_nero_menu() -> NeroMenu {
+    STATE_MUTEX.lock(|s| s.get().nero_menu)
 }
 
-pub(crate) async fn get_active() -> bool {
-    STATE_MUTEX.lock().await.state.is_active()
+pub(crate) fn get_active() -> bool {
+    STATE_MUTEX.lock(|s| s.get().state.is_active())
 }
 
 pub(crate) async fn increment_nero_index() {
@@ -391,7 +389,7 @@ pub async fn statemachine_task(mcu_pin: Peri<'static, PG15>) -> ! {
         }
 
         faults::set_mcu_fault(&mut mcu_output, state.state == FuncState::Faulted);
-        *STATE_MUTEX.lock().await = state; // Copy the edited state into the readable mutex
+        STATE_MUTEX.lock(|s| s.set(state)); // Copy the edited state into the readable mutex
         can::send_outgoing(state.to_frame().to_can_frame());
     }
 }
