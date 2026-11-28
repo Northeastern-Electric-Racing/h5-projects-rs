@@ -149,7 +149,7 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
             }
             Some(Msg::LightningPulseMessage(_)) => lightning::lightning_handle_pulse_message(),
             Some(Msg::CellTemperatures(m)) => {
-                bms::set_battery_box_temp(Temperature::new::<degree_celsius>(m.avg_val()))
+                bms::set_battery_box_temp(Temperature::new::<degree_celsius>(m.avg_val())).await
             }
             Some(Msg::PrechargeStatus(m)) => match PrechargeState::try_from(m.precharge_status()) {
                 Ok(state) => set_precharge_state(state),

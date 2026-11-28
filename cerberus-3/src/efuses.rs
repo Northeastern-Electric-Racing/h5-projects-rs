@@ -4,7 +4,7 @@
 //! The efuse condition can also be updated using update_control_state
 //! via Efuses::send_command (by CAN through cansend or Argos).
 
-use crate::faults::{self, Fault};
+use core::sync::atomic::AtomicBool;
 use cangen::ToCanFrame;
 use defmt::debug;
 use embassy_stm32::can::Frame;
@@ -14,12 +14,10 @@ use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Timer};
 use uom::si::thermodynamic_temperature::degree_celsius;
-use embassy_time::{Duration, Timer};
 use variant_count::VariantCount;
 
 use crate::adc::{self, AdcMuxData};
 use crate::{bms, can, dti, pedals};
-use crate::{can, pedals};
 
 const V_REF: f32 = 3.3;
 const MAX_TWELVE_BIT_RESOLUTION: u16 = 4095;
@@ -214,7 +212,6 @@ const MOTOR_TEMP_SENSOR_FAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
 static MOTOR_TEMP_SENSOR_FAULT: AtomicBool = AtomicBool::new(false);
 
-
 impl Efuse {
     pub fn new(
         efuse_id: EfuseId,
@@ -245,18 +242,44 @@ impl Efuse {
         self
     }
 
-    fn auto_set(&mut self, on: bool) {
+    fn evaluate(auto_mode_predicate: &Option<AutoPredicate>) -> bool {
+        if let Some(auto_mode_predicate) = auto_mode_predicate {
+            match auto_mode_predicate.operation {
+                PredicateOperation::LESS => {
+                    (auto_mode_predicate.value1)() < (auto_mode_predicate.value2)()
+                }
+                PredicateOperation::GREATER => {
+                    (auto_mode_predicate.value1)() > (auto_mode_predicate.value2)()
+                }
+                PredicateOperation::GREQ => {
+                    (auto_mode_predicate.value1)() >= (auto_mode_predicate.value2)()
+                }
+                PredicateOperation::LEQ => {
+                    (auto_mode_predicate.value1)() <= (auto_mode_predicate.value2)()
+                }
+                PredicateOperation::EQ => {
+                    (auto_mode_predicate.value1)() == (auto_mode_predicate.value2)()
+                }
+            }
+        } else {
+            false
+        }
+    }
+
+    fn auto_set(&mut self) {
         if let (Some(interval), Some(last)) = (self.min_switch_interval, self.last_auto_switch)
             && last.elapsed() < interval
         {
             return;
         }
-        if on {
+
+        if Self::evaluate(&self.auto_on_predicate) {
             self.enable();
-        } else {
+            self.last_auto_switch = Some(Instant::now());
+        } else if Self::evaluate(&self.auto_off_predicate) {
             self.disable();
+            self.last_auto_switch = Some(Instant::now());
         }
-        self.last_auto_switch = Some(Instant::now());
     }
 
     pub fn init_all(pins: EfusePins) -> [Efuse; EfuseId::VARIANT_COUNT] {
@@ -278,17 +301,11 @@ impl Efuse {
                 200.0,
                 EfuseControlState::EfuseAuto,
                 Some(AutoPredicate {
-                    value1: || f32::from(u8::from(pedals::get_brake_pressed())),
-                    value2: || 1.0,
-                    operation: PredicateOperation::EQ,
                     value1: || (pedals::get_brake_pressed() as u8) as f32,
                     value2: || 1.0,
                     operation: PredicateOperation::EQ,
                 }),
                 Some(AutoPredicate {
-                    value1: || f32::from(u8::from(pedals::get_brake_pressed())),
-                    value2: || 0.0,
-                    operation: PredicateOperation::EQ,
                     value1: || (pedals::get_brake_pressed() as u8) as f32,
                     value2: || 0.0,
                     operation: PredicateOperation::EQ,
@@ -322,13 +339,7 @@ impl Efuse {
                 56.0,
                 EfuseControlState::EfuseAuto,
                 Some(AutoPredicate {
-                    value1: || {
-                        if dti::motor_temp_sensor_faulted() {
-                            f32::MIN
-                        } else {
-                            dti::get_motor_temp().get::<degree_celsius>()
-                        }
-                    },
+                    value1: || dti::get_motor_temp().get::<degree_celsius>(),
                     value2: || COOLING_ON_TEMP,
                     operation: PredicateOperation::GREQ,
                 }),
@@ -383,13 +394,7 @@ impl Efuse {
                 47.0,
                 EfuseControlState::EfuseAuto,
                 Some(AutoPredicate {
-                    value1: || {
-                        if dti::motor_temp_sensor_faulted() {
-                            f32::MIN
-                        } else {
-                            dti::get_motor_temp().get::<degree_celsius>()
-                        }
-                    },
+                    value1: || dti::get_motor_temp().get::<degree_celsius>(),
                     value2: || COOLING_ON_TEMP,
                     operation: PredicateOperation::GREQ,
                 }),
@@ -513,62 +518,9 @@ pub async fn efuse_task(pins: EfusePins) {
         }
         for efuse in &mut efuses {
             match efuse.get_control_state() {
-                EfuseControlState::EfuseOff => efuse.disable(),
                 EfuseControlState::EfuseOn => efuse.enable(),
-
-                EfuseControlState::EfuseAuto => {
-                    let turn_on = match &efuse.auto_on_predicate {
-                        Some(auto_mode_predicate) => match auto_mode_predicate.operation {
-                            PredicateOperation::LESS => {
-                                (auto_mode_predicate.value1)() < (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::GREATER => {
-                                (auto_mode_predicate.value1)() > (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::GREQ => {
-                                (auto_mode_predicate.value1)() >= (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::LEQ => {
-                                (auto_mode_predicate.value1)() <= (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::EQ => {
-                                (auto_mode_predicate.value1)() == (auto_mode_predicate.value2)()
-                            }
-                        },
-                        None => true,
-                    };
-
-                    let turn_off = match &efuse.auto_off_predicate {
-                        Some(auto_mode_predicate) => match auto_mode_predicate.operation {
-                            PredicateOperation::LESS => {
-                                (auto_mode_predicate.value1)() < (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::GREATER => {
-                                (auto_mode_predicate.value1)() > (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::GREQ => {
-                                (auto_mode_predicate.value1)() >= (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::LEQ => {
-                                (auto_mode_predicate.value1)() <= (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::EQ => {
-                                (auto_mode_predicate.value1)() == (auto_mode_predicate.value2)()
-                            }
-                        },
-                        None => false,
-                    };
-
-                    if turn_off {
-                        efuse.auto_set(false);
-                    } else if turn_on {
-                        efuse.auto_set(true);
-                    }
-
-                    if efuse.is_faulted() {
-                        faults::trigger_fault(Fault::EFUSE_FAULT);
-                    }
-                }
+                EfuseControlState::EfuseAuto => efuse.auto_set(),
+                EfuseControlState::EfuseOff => efuse.disable(),
             }
         }
 

@@ -2,10 +2,11 @@
 //! Also holds the buffer to smooth out acceleration and regen commands.
 
 use core::f32::consts::PI;
-
+use core::sync::atomic::{AtomicBool, AtomicU16};
 use cangen::ToCanFrame;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
-use embassy_sync::mutex::Mutex;
+use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
+use embassy_time::Duration;
 use uom::ConstZero;
 use uom::si::electric_current::ampere;
 use uom::si::f32::{AngularVelocity, Torque, Velocity};
@@ -14,7 +15,13 @@ use uom::si::length::inch;
 use uom::si::torque::newton_meter;
 
 use crate::can;
+const MOTOR_TEMP_SENSOR_MAX: f32 = 125.0;
+const MOTOR_TEMP_SENSOR_FAULT_TIMEOUT: Duration = Duration::from_secs(5);
+const MOTOR_TEMP_SENSOR_PERIOD: Duration = Duration::from_millis(100);
 
+static MOTOR_TEMP: AtomicU16 = AtomicU16::new(0);
+static CONTROLLER_TEMP: AtomicU16 = AtomicU16::new(0);
+static MOTOR_TEMP_SENSOR_FAULT: AtomicBool = AtomicBool::new(false);
 pub const SAMPLES: usize = 3;
 pub const POLE_PAIRS: f32 = 10.0;
 pub const GEAR_RATIO: f32 = 39.0 / 13.0;
@@ -74,10 +81,10 @@ impl FilterState {
 }
 
 /// Shared filter state, initialised to zero.
-pub static FILTER_STATE: Mutex<ThreadModeRawMutex, FilterState> = Mutex::new(FilterState::new());
+pub static FILTER_STATE: BlockingMutex<ThreadModeRawMutex, FilterState> = BlockingMutex::new(FilterState::new());
 
 /// Shared DTI state, initialised to zero.
-pub static DTI_STATE: Mutex<ThreadModeRawMutex, DtiState> = Mutex::new(DtiState::new());
+pub static DTI_STATE: BlockingMutex<ThreadModeRawMutex, DtiState> = BlockingMutex::new(DtiState::new());
 
 pub async fn set_torque(torque: Torque) {
     let tq = torque.get::<newton_meter>();
