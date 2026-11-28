@@ -38,7 +38,7 @@ publishers! {
 }
 
 subscribers! {
-    Example => "TPU/Example";
+    Example => "AP/eth0/rx_bytes";
 }
 
 /// Packets from the rest of the firmware, waiting to be published.
@@ -103,9 +103,9 @@ async fn incoming_task() {
         match msg.topic {
             SubTopic::Example => {
                 debug!(
-                    "Received Example: {} {}",
-                    msg.data.unit.as_str(),
-                    msg.data.values.as_slice()
+                    "Received eth0/rx: {} {}",
+                    msg.data.values.as_slice(),
+                    msg.data.unit
                 );
             }
         }
