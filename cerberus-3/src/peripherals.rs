@@ -20,7 +20,7 @@ use uom::si::f32::{Ratio, ThermodynamicTemperature};
 use uom::si::ratio::percent;
 use uom::si::thermodynamic_temperature::degree_celsius;
 
-use crate::ethernet::Topic;
+use crate::ethernet::PubTopic;
 use crate::{can, ethernet};
 
 const SHT30_ADDRESS: u8 = 0x44;
@@ -174,7 +174,7 @@ pub async fn spi_peripherals_task(r: SPI2Resources) -> ! {
                 .with_imu_accelerometer_z(z);
             can::OUTGOING.send(frame.to_can_frame()).await;
 
-            ethernet::try_publish(Topic::Acceleration, [x, y, z]);
+            ethernet::try_publish(PubTopic::Acceleration, [x, y, z]);
         }
 
         if let Some(ang_vel) = imu.get_angular_vel().await {
@@ -190,7 +190,7 @@ pub async fn spi_peripherals_task(r: SPI2Resources) -> ! {
                 .with_imu_gyro_z(z);
             can::OUTGOING.send(frame.to_can_frame()).await;
 
-            ethernet::try_publish(Topic::Gyro, [x, y, z]);
+            ethernet::try_publish(PubTopic::Gyro, [x, y, z]);
         }
 
         ticker.next().await;
