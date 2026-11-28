@@ -3,6 +3,8 @@
 //! BMS stops sending DCL messages.
 
 use crate::faults::{self, Fault};
+use crate::can;
+use cangen::ToCanFrame;
 use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use embassy_futures::select::{Either, select};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
@@ -48,7 +50,7 @@ pub fn get_battery_box_temp() -> Temperature {
 }
 
 ///sets the battery box temp from a Temperature value
-pub fn set_battery_box_temp(temp: Temperature) {
+pub async fn set_battery_box_temp(temp: Temperature) {
     let scaled = temp.get::<degree_celsius>() * 100.0; // convert from degrees to centidegrees
     BATTERY_BOX_TEMP_CENTIDEGREES.store(scaled.round() as u16, Ordering::Relaxed);
 }
