@@ -1,38 +1,32 @@
+use uom::si::ratio::ratio;
+use uom::si::thermodynamic_temperature::kelvin;
+
 use crate::units::{Current, Resistance, Temperature, Voltage};
 
-/// Shunt resistance, in microohms. 0.05 milliohms.
-pub const SHUNT_MICROOHMS: i64 = 50;
-/// Shunt resistance, in ohms, for the instantaneous readings.
-const SHUNT_RESISTANCE_OHMS: f32 = SHUNT_MICROOHMS as f32 * 1.0e-6_f32;
+/// Shunt resistance. u_TODO: replace with a bench measurement of the installed part.
+pub const SHUNT_RESISTANCE: Resistance = Resistance::from_microohms(50.0_f32);
 
-/// Top resistor of the BATT voltage divider, in ohms.
-const BATT_DIVIDER_R1_OHMS: f32 = 3_600_000.0_f32;
-/// Bottom resistor of the BATT voltage divider, in ohms.
-const BATT_DIVIDER_R2_OHMS: f32 = 9_100.0_f32;
+/// Top resistor of the BATT voltage divider.
+const BATT_DIVIDER_R1: Resistance = Resistance::from_ohms(3_600_000.0_f32);
+/// Bottom resistor of the BATT voltage divider.
+const BATT_DIVIDER_R2: Resistance = Resistance::from_ohms(9_100.0_f32);
 
-/// Top resistor of the TS voltage divider, in ohms.
-const TS_DIVIDER_R1_OHMS: f32 = 3_600_000.0_f32;
-/// Bottom resistor of the TS voltage divider, in ohms.
-const TS_DIVIDER_R2_OHMS: f32 = 4_530.0_f32;
+/// Top resistor of the TS voltage divider.
+const TS_DIVIDER_R1: Resistance = Resistance::from_ohms(3_600_000.0_f32);
+/// Bottom resistor of the TS voltage divider.
+const TS_DIVIDER_R2: Resistance = Resistance::from_ohms(4_530.0_f32);
 
-/// The chip's 1.25 V reference, in volts. Excites the thermistor divider and is the TS channel's negative reference (`VS2 = VREF1P25` in CFGA).
-const VREF1P25_VOLTS: f32 = 1.25_f32;
+/// The chip's 1.25 V reference. Excites the thermistor divider and is the TS channel's negative reference (`VS2 = VREF1P25` in CFGA).
+const VREF1P25: Voltage = Voltage::from_volts(1.25_f32);
 
-/// Series resistor feeding the shunt thermistor from VREF1P25, in ohms.
-const THERMISTOR_DIVIDER_OHMS: f32 = 10_000.0_f32;
-/// Shunt thermistor nominal resistance at [`THERMISTOR_T0_KELVIN`], in ohms.
-const THERMISTOR_R0_OHMS: f32 = 10_000.0_f32;
-/// Shunt thermistor beta coefficient.
+/// Series resistor feeding the shunt thermistor from VREF1P25.
+const THERMISTOR_DIVIDER: Resistance = Resistance::from_kiloohms(10.0_f32);
+/// Shunt thermistor nominal resistance at [`THERMISTOR_T0`].
+const THERMISTOR_R0: Resistance = Resistance::from_kiloohms(10.0_f32);
+/// Shunt thermistor beta coefficient, in kelvin.
 const THERMISTOR_BETA: f32 = 3380.0_f32;
-/// Reference temperature for the thermistor beta equation, in kelvin.
-const THERMISTOR_T0_KELVIN: f32 = 298.0_f32;
-/// Offset between kelvin and celsius.
-const KELVIN_OFFSET: f32 = 273.15_f32;
-
-/// Converts a driver reading (microvolts) to volts, which is what the networks below use.
-const fn volts(microvolts: i32) -> f32 {
-    microvolts as f32 * 1.0e-6_f32
-}
+/// Reference temperature for the thermistor beta equation.
+const THERMISTOR_T0: Temperature = Temperature::from_kelvin(298.0_f32);
 
 /// Re-signs a reading so that **positive means discharge**.
 const fn discharge_positive(raw_shunt_microvolts: i32) -> i32 {
@@ -46,45 +40,32 @@ pub const fn summed_shunt_microvolts(raw_sum_microvolts: i32) -> i32 {
 
 /// Pack current, from the shunt voltage the I1ADC measured (`Current1::as_microvolts()`).
 pub fn pack_current(shunt_microvolts: i32) -> Current {
-    use uom::si::electric_current::ampere;
-
-    let shunt_volts = volts(discharge_positive(shunt_microvolts));
-    Current::new::<ampere>(shunt_volts / SHUNT_RESISTANCE_OHMS)
+    Voltage::from_microvolts(discharge_positive(shunt_microvolts) as f32) / SHUNT_RESISTANCE
 }
 
 /// BATT voltage, from the VB1ADC reading at the divider tap.
 pub fn batt_voltage(tap_microvolts: i32) -> Voltage {
-    use uom::si::electric_potential::volt;
-
-    let tap_volts = volts(tap_microvolts);
-    let batt_volts = (BATT_DIVIDER_R1_OHMS + BATT_DIVIDER_R2_OHMS) * tap_volts / BATT_DIVIDER_R2_OHMS;
-    Voltage::new::<volt>(batt_volts)
+    let tap = Voltage::from_microvolts(tap_microvolts as f32);
+    tap * ((BATT_DIVIDER_R1 + BATT_DIVIDER_R2) / BATT_DIVIDER_R2)
 }
 
 /// Tractive-system voltage, from `Voltages1A::v2a` -- channel V2 on the V1ADC. The divider's bottom sits on VREF1P25, not ground, so the reference is added back.
 /// Not `Voltages2A::v2b`: that is the same pin on the V2ADC at -85 uV per code.
 pub fn ts_voltage(tap_microvolts: i32) -> Voltage {
-    use uom::si::electric_potential::volt;
-
-    let tap_volts = volts(tap_microvolts);
-    let ts_volts = (TS_DIVIDER_R1_OHMS + TS_DIVIDER_R2_OHMS) * tap_volts / TS_DIVIDER_R2_OHMS + VREF1P25_VOLTS;
-    Voltage::new::<volt>(ts_volts)
+    let tap = Voltage::from_microvolts(tap_microvolts as f32);
+    tap * ((TS_DIVIDER_R1 + TS_DIVIDER_R2) / TS_DIVIDER_R2) + VREF1P25
 }
 
-/// Resistance of the shunt thermistor: VREF1P25 through [`THERMISTOR_DIVIDER_OHMS`] into the thermistor to ground, measured at the midpoint against SGND (`VS7 = SGND`).
+/// Resistance of the shunt thermistor: VREF1P25 through [`THERMISTOR_DIVIDER`] into the thermistor to ground, measured at the midpoint against SGND (`VS7 = SGND`).
 fn shunt_thermistor_resistance(tap_microvolts: i32) -> Resistance {
-    use uom::si::electrical_resistance::ohm;
-
-    let tap_volts = volts(tap_microvolts);
-    Resistance::new::<ohm>((THERMISTOR_DIVIDER_OHMS * tap_volts) / (VREF1P25_VOLTS - tap_volts))
+    let tap = Voltage::from_microvolts(tap_microvolts as f32);
+    THERMISTOR_DIVIDER * (tap / (VREF1P25 - tap))
 }
 
 /// Shunt temperature, from `Voltages1C::v7a` -- channel V7 on the V1ADC. Beta equation: `T = (T0 * B) / (T0 * ln(R / R0) + B)`.
 pub fn shunt_temperature(tap_microvolts: i32) -> Temperature {
-    use uom::si::electrical_resistance::ohm;
-    use uom::si::thermodynamic_temperature::degree_celsius;
+    let t0 = THERMISTOR_T0.get::<kelvin>();
+    let log_r = libm::logf((shunt_thermistor_resistance(tap_microvolts) / THERMISTOR_R0).get::<ratio>());
 
-    let ohms = shunt_thermistor_resistance(tap_microvolts).get::<ohm>();
-    let kelvin = (THERMISTOR_T0_KELVIN * THERMISTOR_BETA) / (THERMISTOR_T0_KELVIN * libm::logf(ohms / THERMISTOR_R0_OHMS) + THERMISTOR_BETA);
-    Temperature::new::<degree_celsius>(kelvin - KELVIN_OFFSET)
+    Temperature::from_kelvin((t0 * THERMISTOR_BETA) / (t0 * log_r + THERMISTOR_BETA))
 }

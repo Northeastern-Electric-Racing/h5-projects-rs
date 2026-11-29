@@ -7,7 +7,7 @@
 //!
 //! The chip also drives the HV control relay from GPO4, via `HvPlate::set_hv_relay`.
 //!
-//! Much of what this module computes is read only by its `#[cfg(defmt_monitor)]` blocks, so the allow below covers every file for monitors-off builds.
+//! Much of what this module computes is read only by its monitors, hence the allow below.
 #![cfg_attr(not(defmt_monitor), allow(dead_code, unused_mut, unused_variables, unused_assignments))]
 
 mod alias;
@@ -18,12 +18,10 @@ mod debug;
 mod isospi_recovery;
 mod shunt;
 
-// Tasks
 pub use core::task::hv_plate_task;
 pub use debug::hv_plate_debug;
 pub use shunt::shunt_task;
 
-/// API for hv_plate module
 mod api {
     use crate::helpers::stamped::Stamped;
     use crate::units::{Current, Voltage};
@@ -51,10 +49,9 @@ mod api {
         shunt::published::instant()
     }
 
-    /// The reader side of the window stream. Named here because this is where it is handed out.
+    /// The reader side of the window stream.
     pub(crate) use super::shunt::published::UnwriteableWindowWatch;
 
-    /// The last accumulator window to close
     pub(crate) const fn shunt_window() -> &'static UnwriteableWindowWatch {
         shunt::published::window()
     }

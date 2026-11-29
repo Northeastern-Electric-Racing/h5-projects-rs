@@ -1,9 +1,9 @@
 //! Stub until it is not
 
-use embassy_time::Duration;
+use embassy_time::{Duration, Instant};
 use crate::units::{Voltage, Current};
 use crate::helpers::deadline::Deadline;
-use crate::helpers::time::PlantTime;
+use crate::helpers::stamped::Stamped;
 use crate::pack::analyzer;
 use crate::helpers::snapshot_cell::{SnapshotCell, LazySnapshotCell};
 use crate::segments::IndexByChip;
@@ -25,16 +25,11 @@ mod state {
         current: Current,
     }
     impl LongChargeUp {
-        fn new(now: PlantTime) -> Self {
+        fn new(now: Instant) -> Self {
             Self {
                 deadline: Deadline::expire_after(now, LONG_CHARGE_DURATION),
                 current: LONG_CHARGE_CURRENT,
             }
-        }
-
-        /// A placeholder for before the plant clock has ever been read, replaced on the first pass that has one.
-        fn unset() -> Self {
-            Self { deadline: Deadline::never(), current: LONG_CHARGE_CURRENT }
         }
     }
 
@@ -58,21 +53,21 @@ mod state {
     impl ShortChargeUp {
         fn new() -> Self {
             Self {
-                deadline: Deadline::expired(),
+                deadline: Deadline::expire_at_beginning_of_time(),
                 current: SHORT_CHARGE_START_CURRENT,
                 current_step: SHORT_CHARGE_CURRENT_STEP,
             }
         }
         fn with_current(current: Current) -> Self {
             Self {
-                deadline: Deadline::expired(),
+                deadline: Deadline::expire_at_beginning_of_time(),
                 current,
                 current_step: SHORT_CHARGE_CURRENT_STEP,
             }
         }
 
         /// Steps down the current, and schedules a new deadline after `SHORT_CHARGE_CHECK_DURATION`.
-        fn reschedule_with_step_down(&mut self, now: PlantTime) {
+        fn reschedule_with_step_down(&mut self, now: Instant) {
             self.deadline = Deadline::expire_after(now, SHORT_CHARGE_CHECK_DURATION);
             self.current -= self.current_step;
         }
@@ -122,10 +117,10 @@ mod state {
         Cooldown(Deadline),
     }
     impl BalancingDeadline {
-        fn active(now: PlantTime) -> Self {
+        fn active(now: Instant) -> Self {
             Self::Active(Deadline::expire_after(now, BALANCING_ACTIVE_DURATION))
         }
-        fn cooldown(now: PlantTime) -> Self {
+        fn cooldown(now: Instant) -> Self {
             Self::Cooldown(Deadline::expire_after(now, BALANCING_COOLDOWN_DURATION))
         }
 
@@ -207,7 +202,7 @@ mod state {
         }
 
         /// Creates a new `Balance` (in the active state, since that is what we start in). Current is not allowed to be drawn. If no cells are able to balance, this returns `None`.
-        pub(super) fn new_nocurrent(now: PlantTime) -> Option<Self> {
+        pub(super) fn new_nocurrent(now: Instant) -> Option<Self> {
             Some(Self {
                 deadline: BalancingDeadline::active(now),
                 kind: BalancingKind::NoCurrent,
@@ -215,7 +210,7 @@ mod state {
             })
         }
         /// Creates a new `Balance` (in the active state, since that is what we start in). We will draw current. If no cells are able to balance, this retuns `None`.
-        pub(super) fn new_drawcurrent(now: PlantTime) -> Option<Self> {
+        pub(super) fn new_drawcurrent(now: Instant) -> Option<Self> {
             Some(Self {
                 deadline: BalancingDeadline::active(now),
                 kind: BalancingKind::Current(BALANCING_ACTIVE_CURRENT),
@@ -223,7 +218,7 @@ mod state {
             })
         }
         /// Transition to "cooldown" state.
-        pub(super) fn to_cooldown(&mut self, now: PlantTime) {
+        pub(super) fn to_cooldown(&mut self, now: Instant) {
             self.deadline = BalancingDeadline::cooldown(now)
         }
         /// Turns a `Balance` into a `NoCurrent` `Balance`. This will be a no-op if this `Balance` is already `NoCurrent`. This does not change anything else about the `Balance`.
@@ -273,7 +268,7 @@ mod state {
     }
     impl Settle {
         /// Creates a new `Settle`.
-        fn new(now: PlantTime) -> Self {
+        fn new(now: Instant) -> Self {
             Self {
                 deadline: Deadline::expire_after(now, SETTLE_DURATION),
                 were_balancing: false,
@@ -281,7 +276,7 @@ mod state {
         }
 
         /// Creates a new `Settle` with `were_balancing` = true.
-        fn new_from_balancing(now: PlantTime) -> Self {
+        fn new_from_balancing(now: Instant) -> Self {
             Self {
                 deadline: Deadline::expire_after(now, SETTLE_DURATION),
                 were_balancing: true,
@@ -304,12 +299,6 @@ mod state {
         /// Something bad happened.
         Fault,
     }
-    impl Default for ChargeStage {
-        fn default() -> Self {
-            // `Charger::tick` replaces this on the first pass that has a plant reading.
-            ChargeStage::LongChargeUp(LongChargeUp::unset())
-        }
-    }
     impl ChargeStage {
         /// Indicates if the charge stage is currently `ChrageStage::Balance`.
         pub fn is_balancing(&self) -> bool {
@@ -321,7 +310,7 @@ mod state {
         }
 
         /// Creates a ChargeStage, either `LongChargeUp` or `ShortChargeUp`, from a `ChargeRestoreCache`.
-        fn from_charge_restore_cache(now: PlantTime, cache: ChargeRestoreCache) -> Self {
+        fn from_charge_restore_cache(now: Instant, cache: ChargeRestoreCache) -> Self {
             match cache {
                 ChargeRestoreCache::LongChargeUp => Self::LongChargeUp(LongChargeUp::new(now)),
                 ChargeRestoreCache::ShortChargeUp(current) => Self::ShortChargeUp(ShortChargeUp::with_current(current)),
@@ -377,7 +366,7 @@ mod state {
         /// Returns the appropriate `Balance` phase based on inputs, using `max_voltage` for the comparison.
         ///
         /// If no cells are able to balance right now, this returns `None`.
-        fn appropriate_balancing_phase(&self, now: PlantTime) -> Option<ChargeStage> {
+        fn appropriate_balancing_phase(&self, now: Instant) -> Option<ChargeStage> {
             if self.max_voltage >= MAX_CHARGE_VOLT {
                 Some(ChargeStage::Balance(match Balance::new_nocurrent(now) {
                     Some(s) => s,
@@ -398,7 +387,7 @@ mod state {
         /// Returns the appropriate `Balance` phase based on inputs, using `max_ocv` for the comparison.
         ///
         /// If no cells are able to balance right now, this returns `None`.
-        fn appropriate_balancing_phase_ocv(&self, now: PlantTime) -> Option<ChargeStage> {
+        fn appropriate_balancing_phase_ocv(&self, now: Instant) -> Option<ChargeStage> {
             if self.max_ocv >= MAX_CHARGE_VOLT {
                 Some(ChargeStage::Balance(match Balance::new_nocurrent(now) {
                     Some(s) => s,
@@ -428,7 +417,7 @@ mod state {
 
     impl ChargeStage {
         #[rustfmt::skip]
-        fn tick(self, now: PlantTime, inputs: Inputs) -> Self {
+        fn tick(self, now: Instant, inputs: Inputs) -> Self {
             match self {
                 Self::LongChargeUp(h) => {
                     if inputs.exceeded_fault_voltages()                                                                                                                { Self::Fault }
@@ -476,30 +465,19 @@ mod state {
     }
 
     /// The charge machine's state.
-    #[derive(Copy, Clone)]
+    #[derive(Copy, Clone, Default)]
     pub struct Charger {
-        stage: ChargeStage,
+        /// `None` until the first [`Charger::tick`] opens the machine against a real clock reading.
+        stage: Option<ChargeStage>,
         cache: ChargeRestoreCache,
 
         /// Current that we should be requesting from the charger right now. If this is `None`, we shouldn't be requesting any current from the charger.
         current: Option<Current>,
-
-        /// Whether `stage` has been built against a real plant reading yet; until it has, its deadline is a placeholder.
-        started: bool,
-    }
-    impl Default for Charger {
-        fn default() -> Self {
-            Self {
-                stage: ChargeStage::LongChargeUp(LongChargeUp::unset()),
-                cache: ChargeRestoreCache::LongChargeUp,
-                current: None,
-                started: false,
-            }
-        }
     }
 
     impl Charger {
-        pub const fn stage(&self) -> ChargeStage {
+        /// The stage the machine is in, or `None` while it has yet to open.
+        pub const fn stage(&self) -> Option<ChargeStage> {
             self.stage
         }
 
@@ -512,13 +490,10 @@ mod state {
             *self = Charger::default()
         }
 
-        /// Advances one cycle. Only runs with a readable plant clock; the caller holds the stage where it is otherwise.
-        pub fn tick(&mut self, now: PlantTime) {
-            // `default` had no plant reading to build a real deadline from, so give it one before anything reads it.
-            if !self.started {
-                self.stage = ChargeStage::LongChargeUp(LongChargeUp::new(now));
-                self.started = true;
-            }
+        /// Advances one cycle, opening the machine on the first call. On a rig the caller holds the stage where it is until the model's clock can be read.
+        pub fn tick(&mut self, now: Instant) {
+            // `default` has no clock to date the opening deadline from, so the first tick that has one does it.
+            let stage = *self.stage.get_or_insert_with(|| ChargeStage::LongChargeUp(LongChargeUp::new(now)));
 
             let Some((max_ocv, delta_ocv)) = crate::ocv::ocv().try_partial_get(|s| (s.get().stats.max.value(), s.get().stats.delta)) else {
                 return;
@@ -531,10 +506,11 @@ mod state {
 
             defmt_monitor::monitor!("Charging/Inputs", desc = "Inputs into tick().", "{}", inputs);
 
-            self.stage = self.stage.tick(now, inputs);
+            let stage = stage.tick(now, inputs);
 
-            self.cache.update_from_chargestage(self.stage);
-            self.current = self.stage.current_we_should_request();
+            self.cache.update_from_chargestage(stage);
+            self.current = stage.current_we_should_request();
+            self.stage = Some(stage);
         }
     }
 }
@@ -601,6 +577,24 @@ impl AreWeActivelyBalancing {
 static PWM_DUTY_CYCLE_CONFIG: SnapshotCell<RequestedPwm> = SnapshotCell::new(RequestedPwm::default());
 static CHARGE_STATE: LazySnapshotCell<Charger> = LazySnapshotCell::new(Charger::default);
 
+/// If we don't hear the charger box within this timeout we assume it has gone away.
+const CHARGER_SILENCE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// When a charger box frame last arrived. `None` until one has, since boot. The charger is the only
+/// thing that reports its own presence, so there is no source to choose between: a frame and its age is the whole signal.
+static CHARGER_LAST_HEARD: SnapshotCell<Option<Stamped<()>>> = SnapshotCell::new(None);
+
+/// Whether a charger has spoken recently enough to count as plugged in. Judged at the read off the
+/// last frame's stamp, so nothing has to tick it.
+pub fn charger_present() -> bool {
+    CHARGER_LAST_HEARD.read().is_some_and(|heard| heard.is_fresh(CHARGER_SILENCE_TIMEOUT))
+}
+
+/// To be called when a charger box frame arrives.
+pub fn note_charger_frame() {
+    CHARGER_LAST_HEARD.set(Some(Stamped::new((), Instant::now())));
+}
+
 /// Returns true if we are not actively requesting any current.
 pub fn charger_output_disabled() -> bool {
     CHARGE_STATE.partial_read(|h| h.current().is_none())
@@ -620,7 +614,7 @@ pub fn reset_charge_state() {
 /// Indicates if the charge stage is currently in `ChargeStage::Balance`, with `BalancingDeadline::Active`.
 pub fn are_we_actively_balancing() -> AreWeActivelyBalancing {
     match CHARGE_STATE.read().stage() {
-        ChargeStage::Balance(b) => {
+        Some(ChargeStage::Balance(b)) => {
             if b.is_active() {
                 AreWeActivelyBalancing::Yes(b)
             } else {
@@ -663,15 +657,21 @@ pub async fn charger_task() -> ! {
         /// Voltage to request from the charger.
         const VOLTAGE_TO_REQUEST: Voltage = state::MAX_CHARGE_VOLT.scale(NUM_CELLS_TOTAL as f32);
 
-        // The stage machine only advances while the plant clock can be read; the current request below is sent either way.
-        let plant = crate::helpers::time::plant_now();
-
         // Only advance the charging stage statemachine if the overall BMS state is `Charging`.
         if state_machine::state().is_charging() && !faults::are_critical_faults_active() {
             let old_current = CHARGE_STATE.partial_read(|h| h.current());
-            if let Some(now) = plant {
+
+            // Every stage deadline is a dwell the pack charges through, so on a rig the machine
+            // runs on the model's clock rather than the MCU's.
+            #[cfg(not(feature = "hil"))]
+            CHARGE_STATE.partial_set(|h| h.tick(Instant::now()));
+
+            // Until the model answers there is nothing to advance against, so the stage holds.
+            #[cfg(feature = "hil")]
+            if let Some(now) = crate::hil::sim_time::now() {
                 CHARGE_STATE.partial_set(|h| h.tick(now));
             }
+
             let new_current = CHARGE_STATE.partial_read(|h| h.current());
 
             if (old_current != new_current) || (current_request_deadline.past()) {
@@ -728,11 +728,12 @@ pub async fn charger_task() -> ! {
             defmt_monitor::monitor!("Charging/ChargeStage", desc = "Current ChargeStage", "{}", charger.stage());
             defmt_monitor::monitor!("Charging/Current", desc = "Current that we should be requesting from the charger right now.", "{}", charger.current());
             defmt_monitor::monitor!("Charging/PwmDutyCycle", desc = "PWM Duty Cycle that is currently stored (based on Calypso command).", "{}", get_pwm_duty_cycle());
-            defmt_monitor::monitor!("Charging/ChargerPresent", desc = "Whether a charger box frame has arrived recently enough to count as plugged in. Judged at the read off the last frame's stamp, so nothing ticks it.", "{=bool}", crate::validated::charger_present());
+            defmt_monitor::monitor!("Charging/ChargerPresent", desc = "Whether a charger box frame has arrived recently enough to count as plugged in. Judged at the read off the last frame's stamp, so nothing ticks it.", "{=bool}", charger_present());
             defmt_monitor::monitor!("Charging/AreWeActivelyBalancing", desc = "Are we actively balancing?", "{}", are_we_actively_balancing());
             defmt_monitor::monitor!("Charging/ChargingMessageSentCount", desc = "Times we have sent the message to request current from the charger (or not request current).", "{}", charging_message_sent_count);
             defmt_monitor::monitor!("Charging/charger_output_disabled()", desc = "", "{}", &charger_output_disabled());
-            defmt_monitor::monitor!("Charging/PlantClock", desc = "Whether the plant clock can be read. False on a rig whose model has not answered RDHILTIME, and while it is false the charge stage machine does not advance at all.", "{=bool}", plant.is_some());
+            #[cfg(feature = "hil")]
+            defmt_monitor::monitor!("Charging/SimClock", desc = "Whether the model's clock can be read. False until the rig has answered RDHILTIME, and while it is false the charge stage machine does not advance at all.", "{=bool}", crate::hil::sim_time::now().is_some());
         }
 
         ticker.next().await;

@@ -1,7 +1,6 @@
 //! State-of-charge estimation from the shunt's accumulated windows.
 #![cfg_attr(not(defmt_monitor), allow(dead_code))]
 
-use crate::helpers::time::PlantTime;
 use embassy_time::{Duration, Instant};
 use crate::helpers::snapshot_cell::SnapshotCell;
 use crate::helpers::stamped::Stamped;
@@ -11,7 +10,7 @@ use crate::units::{Current, Ratio, Voltage};
 /// 3p of 5 Ah cells, in microcoulombs
 const CAPACITY_MICROCOULOMBS: i64 = 5 * 3 * 3600 * 1_000_000;
 
-/// Shortest gap between two references, in plant time to match the charge the count integrates between them.
+/// Shortest gap between two references, on the same clock the charge between them is integrated against.
 const SEED_MIN_INTERVAL: Duration = Duration::from_secs(10);
 
 /// How stale a snapshot may be and still be referenced off. Asks whether the OCV tracker is still publishing, not how long the pack has sat.
@@ -52,7 +51,7 @@ struct Counter {
     drift: f32,
     seeded_from: Option<Instant>,
     /// When the last reference was taken, which [`SEED_MIN_INTERVAL`] is measured from.
-    last_seed_at: Option<PlantTime>,
+    last_seed_at: Option<Instant>,
 }
 
 impl Counter {
@@ -74,8 +73,8 @@ impl Counter {
         }
     }
 
-    /// Latches a [`Reference`] at the current total, at most once per [`SEED_MIN_INTERVAL`]. The caller skips the seed entirely with no plant clock, since an unenforced minimum would let one noisy snapshot be referenced off repeatedly.
-    fn seed(&mut self, now: PlantTime, reading: Stamped<Voltage>) {
+    /// Latches a [`Reference`] at the current total, at most once per [`SEED_MIN_INTERVAL`].
+    fn seed(&mut self, now: Instant, reading: Stamped<Voltage>) {
         // Already referenced off this snapshot, which also stops a stale one being re-used once the stamp stops advancing.
         if self.seeded_from == Some(reading.at()) {
             return;
@@ -120,19 +119,15 @@ impl Counter {
         self.state_of_charge
     }
 
-    /// Positive means the coulomb count was reading higher than the OCV.
     const fn drift(&self) -> f32 {
         self.drift
     }
 
-    /// Seconds since the last reference, or `None` if never seeded or the plant clock cannot be read.
-    fn secs_since_seed(&self, now: Option<PlantTime>) -> Option<f32> {
-        let (at, now) = (self.last_seed_at?, now?);
-        Some(now.saturating_duration_since(at).as_millis() as f32 / 1000.0)
+    fn secs_since_seed(&self, now: Instant) -> Option<f32> {
+        Some(now.saturating_duration_since(self.last_seed_at?).as_millis() as f32 / 1000.0)
     }
 }
 
-/// What the estimator publishes
 #[derive(Copy, Clone)]
 pub struct SocData {
     /// Pack current as the 2950's accumulator measured it. Positive is discharge.
@@ -145,21 +140,17 @@ pub struct SocData {
 
 #[derive(Copy, Clone)]
 pub struct SocDataHolder {
-    /// The actual estimator data.
     pub data: SocData,
-    /// When the estimator last published.
     pub last_updated: Instant,
 }
 
-/// The most recently published estimator data.
 static SOC_DATA: SnapshotCell<Option<SocDataHolder>> = SnapshotCell::new(None);
 
-/// Copies out what the estimator currently knows.
 pub fn soc_data() -> Option<SocDataHolder> {
     SOC_DATA.read()
 }
 
-/// Publishes what the estimator currently knows. Called only by [`task`].
+/// Called only by [`task`].
 fn store(data: SocData) {
     // The MCU's clock: this stamp answers "is the estimator still running".
     SOC_DATA.set(Some(SocDataHolder { data, last_updated: Instant::now() }));
@@ -179,17 +170,22 @@ mod task {
             // One wake per closed accumulator window
             let measurement = window_recv.changed().await.get();
 
-            // Get latest OCV value
             let ocv_seed = ocv::ocv().try_partial_get(|snapshot| Stamped::new(snapshot.get().stats.min.value(), snapshot.at()));
-            let plant = crate::helpers::time::plant_now();
 
             if measurement.calibrated {
                 counter.accumulate(&measurement);
             }
 
-            // Seed estimator with OCV values if available
-            if let (Some(now), Some(reading)) = (plant, ocv_seed) {
-                counter.seed(now, reading);
+            // `SEED_MIN_INTERVAL` is a dwell the pack lived through, so on a rig it is counted
+            // on the model's clock rather than the MCU's.
+            if let Some(reading) = ocv_seed {
+                #[cfg(not(feature = "hil"))]
+                counter.seed(Instant::now(), reading);
+
+                #[cfg(feature = "hil")]
+                if let Some(now) = crate::hil::sim_time::now() {
+                    counter.seed(now, reading);
+                }
             }
 
             store(SocData {
@@ -203,7 +199,16 @@ mod task {
                 defmt_monitor::monitor!("Soc/Measurement/StateOfCharge", desc = "State of charge 0..1. NaN until an open-circuit voltage has seeded the count -- the estimate does not exist yet, rather than being zero.", "{=f32}", counter.state_of_charge().unwrap_or(f32::NAN));
                 defmt_monitor::monitor!("Soc/Measurement/CC", desc = "The datasheet's CC: net charge moved since boot, in microcoulombs. Positive is discharge. Never reset -- not by a chip restart, not by a reseed.", "{=i64}", counter.cc_microcoulombs());
                 defmt_monitor::monitor!("Soc/Measurement/Drift", desc = "Gap the last accepted OCV found against the coulomb count, in state of charge. Positive means the OCV read higher. Holds until the next reference rather than being wiped by one taken moments later.", "{=f32}", counter.drift());
-                defmt_monitor::monitor!("Soc/Measurement/SecsSinceSeed", desc = "Seconds of plant time since the count last referenced itself off an OCV. Sits between 0 and SEED_MIN_INTERVAL while the pack rests, and climbs without bound once it does not. NaN until the first reference, and whenever the plant clock cannot be read.", "{=f32}", counter.secs_since_seed(plant).unwrap_or(f32::NAN));
+                #[cfg(not(feature = "hil"))]
+                let secs_since_seed = counter.secs_since_seed(Instant::now());
+                #[cfg(feature = "hil")]
+                let secs_since_seed = crate::hil::sim_time::now().and_then(|now| counter.secs_since_seed(now));
+                defmt_monitor::monitor!(
+                    "Soc/Measurement/SecsSinceSeed",
+                    desc = "Seconds since the count last referenced itself off an OCV, on the clock SEED_MIN_INTERVAL is judged against. Sits between 0 and SEED_MIN_INTERVAL while the pack rests, and climbs without bound once it does not. NaN until the first reference, and on a rig whose model has not answered.",
+                    "{=f32}",
+                    secs_since_seed.unwrap_or(f32::NAN)
+                );
             }
         }
     }

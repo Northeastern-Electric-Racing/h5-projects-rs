@@ -3,13 +3,11 @@
 use super::cache;
 use super::core::task::signal;
 
-/// Task that sends out debug HV plate data.
 #[embassy_executor::task]
 pub async fn hv_plate_debug() {
     use crate::units::{degree_celsius, volt};
     use uom::si::electric_current::ampere;
 
-    // Subscribe to the HV plate fresh data signal so we are notified when new data comes in.
     let mut subscription = signal::HV_PLATE_FRESH_DATA_SIGNAL.subscribe().expect("There are too many waiters on this signal. We should probably increase the waiters capacity.");
 
     let current_voltage_ready = cache::CACHE.current_voltage().reading().ready().await;
@@ -20,7 +18,6 @@ pub async fn hv_plate_debug() {
     let status_ready = cache::CACHE.status().reading().ready().await;
 
     loop {
-        // Run one loop of this task every time new HV plate data arrives.
         subscription.wait().await;
 
         // Only consumed by the monitor block, so annotated for the `DEFMT_MONITOR=off` build.

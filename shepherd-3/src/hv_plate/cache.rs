@@ -12,28 +12,22 @@ use adbms2950::chip::registers::{
 };
 use adbms2950::line::Error;
 use crate::helpers::startup_cell::{StartupCell, UnwriteableStartupCell};
-use crate::helpers::time::PlantTime;
 use embassy_time::Instant;
 
 use super::alias;
 
-/// Cache to hold read data.
 pub static CACHE: CacheData = CacheData::new();
 
 /// A driver error, carrying the concrete SPI error type.
 pub type LineError = Error<alias::SpiError>;
 
-/// Errors that may occur when trying to update a value in the cache.
 #[derive(Clone, Copy, Debug)]
 #[derive(defmt::Format)]
 pub enum UpdateError {
     /// A register read failed. Inner contains the driver error, including a PEC mismatch.
     ReadFailed(LineError),
-    /// The SNAP command failed.
     SnapError(LineError),
-    /// The UNSNAP command failed.
     UnsnapError(LineError),
-    /// Triggering or polling a conversion failed.
     ConversionError(LineError),
 }
 
@@ -53,8 +47,10 @@ pub trait Decode: Copy {
         Instant::now()
     }
 
-    /// The same moment on the plant's clock. `None` unless a group that integrates over time overrides it.
-    fn plant_at() -> Option<PlantTime> {
+    /// The model's clock at the same moment, for the one group that integrates over time. Taken
+    /// *after* the registers, because the HIL shim advances the model's clock on the back of that read.
+    #[cfg(feature = "hil")]
+    fn sim_at() -> Option<Instant> {
         None
     }
 }
@@ -76,7 +72,8 @@ pub struct Reading<N: Decode> {
     registers: N::Registers,
     nice: N,
     read_at: Instant,
-    plant_at: Option<PlantTime>,
+    #[cfg(feature = "hil")]
+    sim_at: Option<Instant>,
 }
 
 impl<N: Decode> Reading<N> {
@@ -95,9 +92,10 @@ impl<N: Decode> Reading<N> {
         self.read_at
     }
 
-    /// The same moment on the plant's clock, for the groups that declare one.
-    pub const fn plant_at(&self) -> Option<PlantTime> {
-        self.plant_at
+    /// The model's clock at the same moment, for the groups that declare one.
+    #[cfg(feature = "hil")]
+    pub const fn sim_at(&self) -> Option<Instant> {
+        self.sim_at
     }
 }
 
@@ -121,10 +119,16 @@ impl<N: Decode> Group<N> {
     pub async fn update(&self, api: &mut alias::Api) -> Result<(), UpdateError> {
         let read_at = N::read_at();
         let registers = N::read_registers(api).await?;
-        // After the read: the HIL shim only advances the plant clock on the back of this very read.
-        let plant_at = N::plant_at();
+        #[cfg(feature = "hil")]
+        let sim_at = N::sim_at();
 
-        self.inner.set(Reading { nice: N::decode(&registers), registers, read_at, plant_at });
+        self.inner.set(Reading {
+            nice: N::decode(&registers),
+            registers,
+            read_at,
+            #[cfg(feature = "hil")]
+            sim_at,
+        });
 
         Ok(())
     }
@@ -239,9 +243,11 @@ pub mod accumulated {
             }
         }
 
-        /// The one group integrated over rather than simply read, so it needs the plant's interval.
-        fn plant_at() -> Option<crate::helpers::time::PlantTime> {
-            crate::helpers::time::plant_now()
+        /// The one group integrated over rather than simply read, so on a rig its interval has to
+        /// be measured on the model's clock.
+        #[cfg(feature = "hil")]
+        fn sim_at() -> Option<embassy_time::Instant> {
+            crate::hil::sim_time::now()
         }
     }
 }

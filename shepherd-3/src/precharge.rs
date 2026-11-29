@@ -1,11 +1,9 @@
 use crate::helpers::moving_average::MovingAverage;
 use crate::helpers::debouncer::Debouncer;
 use crate::segments::NUM_CELLS_TOTAL;
-use crate::helpers::time::PlantTime;
 use crate::units::{Voltage, volt};
-use embassy_time::Duration;
+use embassy_time::{Duration, Instant};
 
-// Exported functions
 pub use task::precharge_task;
 
 /// Per cell, so the gate tracks the cell count under `four-segments`. The undervoltage limit: below it there is no pack worth judging.
@@ -18,7 +16,6 @@ fn pack_present(batt: Voltage) -> bool {
     batt >= MINIMUM_PACK_VOLTAGE - BATT_VOLT_BUFFER
 }
 
-/// Inputs for the precharge logic
 #[derive(Copy, Clone)]
 struct Inputs {
     /// `None` when nothing is currently reporting TS voltage.
@@ -30,7 +27,7 @@ struct Inputs {
 const TRIGGER_RATIO: f32 = 0.90;
 /// Depth of the averaging window on both bus voltages.
 const NUM_SAMPLES: usize = 5;
-/// Minimum dwell between relay transitions, in either direction. Plant time: it is the bus that has to hold.
+/// Minimum dwell between relay transitions, in either direction. A dwell the bus lives through, not one the MCU measures: it is the bus that has to hold.
 const TOGGLE_TIME: Duration = Duration::from_millis(200);
 
 use crate::hv_plate::RelayRequest;
@@ -53,14 +50,12 @@ impl Precharge {
     }
 
     /// Ticks the precharge logic and commands the plate with the result.
-    fn tick(&mut self, now: PlantTime, inputs: Option<Inputs>, hv_permitted: bool) -> RelayRequest {
-        // Unpack and evaluate ts and batt voltage readings
+    fn tick(&mut self, now: Instant, inputs: Option<Inputs>, hv_permitted: bool) -> RelayRequest {
         let state_from_ts_batt_volts = match inputs {
             Some(Inputs { ts: Some(ts), batt }) => {
                 self.ts.push(ts.get().get::<volt>());
                 self.batt.push(batt.get::<volt>());
 
-                // Evaluate ratio and decide next state
                 let (ts_avg, batt_avg) = (Voltage::from_volts(self.ts.get()), Voltage::from_volts(self.batt.get()));
                 if pack_present(batt_avg) && ts_avg >= batt_avg * TRIGGER_RATIO { RelayRequest::Closed } else { RelayRequest::Open }
             },
@@ -75,7 +70,6 @@ impl Precharge {
             None => RelayRequest::Open,
         };
 
-        // Match on hv_permitted and current requested state
         match (hv_permitted, self.requested_state) {
             // The acc shutdown loop outranks everything below it, the latch included.
             (false, _) => {
@@ -97,7 +91,9 @@ impl Precharge {
         self.requested_state
     }
 
-    /// What to request with no plant clock to time [`TOGGLE_TIME`] on: clear the dwell and leave the relay where it is.
+    /// What to request on a rig whose model has not answered, so [`TOGGLE_TIME`] cannot be timed:
+    /// clear the dwell and leave the relay where it is.
+    #[cfg(feature = "hil")]
     fn hold(&mut self, hv_permitted: bool) -> RelayRequest {
         self.to_closed.reset();
         if !hv_permitted {
@@ -116,7 +112,6 @@ impl Precharge {
         self.to_closed.reset();
     }
 
-    /// Returns the relay state the precharge logic is currently requesting.
     const fn requested_state(&self) -> RelayRequest {
         self.requested_state
     }
@@ -158,13 +153,14 @@ mod weld {
             Self { still_contacting: Debouncer::new() }
         }
 
-        /// With no plant clock the bleed window cannot be timed, which is not the same as the contacts being fine -- hence [`WeldState::Unknown`], not Clear.
+        /// On a rig whose model has not answered the bleed window cannot be timed, which is not the same as the contacts being fine -- hence [`WeldState::Unknown`], not Clear.
+        #[cfg(feature = "hil")]
         pub fn hold(&mut self) -> WeldState {
             self.still_contacting.reset();
             WeldState::Unknown
         }
 
-        pub fn tick(&mut self, now: PlantTime, inputs: Option<Inputs>, relay_open: bool) -> WeldState {
+        pub fn tick(&mut self, now: Instant, inputs: Option<Inputs>, relay_open: bool) -> WeldState {
             // Not a test we can run. Clear the timer so the next real window starts from zero.
             let Some(inputs) = inputs.filter(|inputs| relay_open && pack_present(inputs.batt)) else {
                 self.still_contacting.calculate(false, SETTLE, now);
@@ -207,7 +203,7 @@ mod task {
         let mut precharge = Precharge::new();
         let mut weld_detector = Detector::new();
         let mut ticker = Ticker::every(PERIOD);
-        let mut diagnostic_deadline = Deadline::expired();
+        let mut diagnostic_deadline = Deadline::expire_at_beginning_of_time();
 
         // Only queued on a change, so a welded bus does not spam the fault queue at 50 Hz.
         let mut weld_state = WeldState::Unknown;
@@ -223,19 +219,23 @@ mod task {
             let relay_detected_state = hv_plate::relay_state();
             let relay_open = !shutdown_closed || matches!(relay_detected_state, hv_plate::RelayState::Open);
 
-            // Without a plant clock neither machine has evidence that anything has been held, so both hold where they are.
-            let plant_time = crate::helpers::time::plant_now();
-            let (requested, detected_weld_state) = match plant_time {
-                // Tick both machines
-                Some(now) => (precharge.tick(now, inputs, shutdown_closed), weld_detector.tick(now, inputs, relay_open)),
+            // `TOGGLE_TIME` and the bleed window are dwells the bus lived through, so on a rig they
+            // are counted on the model's clock rather than the MCU's.
+            #[cfg(not(feature = "hil"))]
+            let (requested, detected_weld_state) = {
+                let now = Instant::now();
+                (precharge.tick(now, inputs, shutdown_closed), weld_detector.tick(now, inputs, relay_open))
+            };
 
-                // Handle HIL not responding with time (just hold our state)
+            // Until the model answers neither machine has evidence anything has been held, so both hold where they are.
+            #[cfg(feature = "hil")]
+            let (requested, detected_weld_state) = match crate::hil::sim_time::now() {
+                Some(now) => (precharge.tick(now, inputs, shutdown_closed), weld_detector.tick(now, inputs, relay_open)),
                 None => (precharge.hold(shutdown_closed), weld_detector.hold()),
             };
 
             crate::hv_plate::request_relay(requested);
 
-            // Queue fault on edge
             if detected_weld_state != weld_state {
                 match detected_weld_state {
                     WeldState::Unknown => weld_state = detected_weld_state,
@@ -274,7 +274,8 @@ mod task {
                     "{=f32}",
                     batt_voltage_op.map_or(f32::NAN, |batt| batt.age().as_millis() as f32)
                 );
-                defmt_monitor::monitor!("HvPlate/Precharge/PlantClock", desc = "Whether the plant clock can be read. False on a rig whose model has not answered RDHILTIME, and while it is false the relay cannot close however charged the bus looks.", "{=bool}", plant_time.is_some());
+                #[cfg(feature = "hil")]
+                defmt_monitor::monitor!("HvPlate/Precharge/SimClock", desc = "Whether the model's clock can be read. False until the rig has answered RDHILTIME, and while it is false the relay cannot close however charged the bus looks.", "{=bool}", crate::hil::sim_time::now().is_some());
                 defmt_monitor::monitor!("HvPlate/Precharge/RelayState", desc = "What the 2950 last acknowledged about GPO4, which is not necessarily what the contacts are doing.", "{}", relay_detected_state);
             }
         }

@@ -79,7 +79,7 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
                 }
             },
             Some(Msg::ChargerBoxStatus(m)) => {
-                reported::store_charger_ping();
+                charging::note_charger_frame();
                 reported::store_pack_current(Current::new::<ampere>(m.current()), reported::Reporter::Charger);
                 reported::store_ts_voltage(Voltage::new::<volt>(m.voltage()), reported::Reporter::Charger);
             },

@@ -2,7 +2,6 @@
 
 use embassy_time::{Duration, Instant};
 
-/// A value and when it was measured.
 #[derive(Copy, Clone)]
 pub struct Stamped<T> {
     value: T,
@@ -25,7 +24,6 @@ impl<T: Copy> Stamped<T> {
         (self.age() <= within).then_some(self.value)
     }
 
-    /// Whether the value is no older than `within`, without taking it.
     pub fn is_fresh(&self, within: Duration) -> bool {
         self.age() <= within
     }
@@ -40,7 +38,7 @@ impl<T: Copy> Stamped<T> {
         self.at
     }
 
-    /// Age against a caller-supplied `now`, for values stamped on a clock other than the MCU's.
+    /// Age against a caller-supplied `now`, for a value stamped on another clock.
     pub fn age_since(&self, now: Instant) -> Duration {
         now.saturating_duration_since(self.at)
     }

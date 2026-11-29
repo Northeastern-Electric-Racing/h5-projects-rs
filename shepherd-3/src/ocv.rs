@@ -3,7 +3,6 @@
 //! Latched here rather than in the analyzer because it waits on a current threshold, judged at the shunt's cadence rather than the segments'.
 #![cfg_attr(not(defmt_monitor), allow(dead_code))]
 
-use crate::helpers::time::PlantTime;
 use embassy_time::{Duration, Instant};
 
 use crate::helpers::deadline::Deadline;
@@ -16,7 +15,7 @@ use crate::units::{Current, Voltage, volt};
 /// Below this the pack counts as unloaded.
 const OCV_CURR_THRESH: Current = Current::from_amps(0.5_f32);
 
-/// How long the pack has to stay unloaded before its cell voltages count as open-circuit. Plant time: it is the cells' relaxation being waited out.
+/// How long the pack has to stay unloaded before its cell voltages count as open-circuit. A dwell the cells live through, not one the MCU measures.
 const OCV_TIMER_DURATION: Duration = Duration::from_millis(1500);
 
 /// The snapshot's statistics, kept apart from the per-cell array so a reader after one number does not copy the whole thing.
@@ -50,20 +49,18 @@ impl OcvStats {
 /// What the tracker publishes, stamped with the moment the pack was judged settled.
 #[derive(Copy, Clone)]
 pub struct OcvData {
-    /// Every cell's voltage as of the stamp.
     pub open_cell_voltage: IndexByChip<IndexByCell<Voltage>>,
     pub stats: OcvStats,
 }
 
-/// The most recently published snapshot.
 static OCV: StartupCell<Stamped<OcvData>> = StartupCell::new();
 
-/// Gets a handle to the most recently published snapshot. The stamp stops advancing once the pack leaves rest, so a reader using it as evidence should go through [`Stamped::fresh`].
+/// The stamp stops advancing once the pack leaves rest, so a reader using it as evidence should go through [`Stamped::fresh`].
 pub fn ocv() -> &'static UnwriteableStartupCell<Stamped<OcvData>> {
     OCV.to_unwriteable()
 }
 
-/// Publishes a snapshot for other tasks to read. Called only by [`task`].
+/// Called only by [`task`].
 fn store(data: OcvData, settled_at: Instant) {
     OCV.set(Stamped::new(data, settled_at))
 }
@@ -91,8 +88,8 @@ impl Tracker {
         }
     }
 
-    /// Judges whether the pack is at rest and, if it is, latches a snapshot and publishes it. `None` holds the rest timer cleared; the first-reading seed bypasses it.
-    fn observe(&mut self, now: Option<PlantTime>) {
+    /// Judges whether the pack is at rest and, if it is, latches a snapshot and publishes it. The first-reading seed bypasses the timer.
+    fn observe(&mut self) {
         use crate::pack::analyzer;
 
         // Whichever instrument is currently believed. A CAN reporter measures its own branch, not the pack.
@@ -118,19 +115,20 @@ impl Tracker {
             }
         }
 
-        if ocv_update_allowed && let Some(now) = now {
-            match self.rest_timer {
-                // Timer is expired so we should update OCV.
+        // `OCV_TIMER_DURATION` is a dwell the cells relax through, so on a rig it is counted on the
+        // model's clock rather than the MCU's, and holds the timer cleared until the model answers.
+        #[cfg(not(feature = "hil"))]
+        let resting_at = ocv_update_allowed.then(Instant::now);
+        #[cfg(feature = "hil")]
+        let resting_at = ocv_update_allowed.then(crate::hil::sim_time::now).flatten();
+
+        match resting_at {
+            Some(now) => match self.rest_timer {
                 Some(deadline) if deadline.past_at(now) => update_ocv = true,
-
-                // Timer is still active so keep waiting.
                 Some(_) => {},
-
-                // No timer, but update is allowed now, so we should start it
                 None => self.rest_timer = Some(Deadline::expire_after(now, OCV_TIMER_DURATION)),
-            }
-        } else {
-            self.rest_timer = None;
+            },
+            None => self.rest_timer = None,
         }
 
         if !update_ocv {
@@ -192,7 +190,6 @@ impl Tracker {
             return;
         }
 
-        // Update cell voltage too low fault
         if self.stats.min.value() < Voltage::from_volts(2.5) {
             faults::queue(FaultCommand::CellVoltageTooLow(PassFailAction::NotifyBad)).await;
         } else {
@@ -335,8 +332,7 @@ mod task {
 
         loop {
             match select(rest_check.next(), segments_freshdata_subscription.wait()).await {
-                // Plant time: it is the cells relaxing that the rest timer waits out.
-                Either::First(()) => tracker.observe(crate::helpers::time::plant_now()),
+                Either::First(()) => tracker.observe(),
                 Either::Second(()) => {
                     tracker.report_faults().await;
                     report().await;
@@ -350,8 +346,13 @@ mod task {
                 defmt_monitor::monitor!("AnalyzerDebug/calc_open_cell_voltage()/ocv_timer", desc = "", "{}", tracker.rest_timer);
                 defmt_monitor::monitor!("AnalyzerDebug/Ocv/is_first_reading", desc = "Whether we are still waiting for the first plausible cell voltage to seed the OCV snapshot.", "{=bool}", tracker.is_first_reading);
                 defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_timer_running", desc = "Whether the pack is quiet enough (low current, charger off, not balancing) for the OCV rest timer to be counting.", "{=bool}", tracker.rest_timer.is_some());
-                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_timer_expired", desc = "Whether the rest timer has run out, so the OCV snapshot is being refreshed every cycle.", "{=bool}", crate::helpers::time::plant_now().is_some_and(|now| tracker.rest_timer.is_some_and(|deadline| deadline.past_at(now))));
-                defmt_monitor::monitor!("AnalyzerDebug/Ocv/plant_clock", desc = "Whether the plant clock can be read. False on a rig whose model has not answered RDHILTIME, and while it is false the rest timer is held cleared so no OCV snapshot is taken.", "{=bool}", crate::helpers::time::plant_now().is_some());
+                #[cfg(not(feature = "hil"))]
+                let rest_clock = Some(Instant::now());
+                #[cfg(feature = "hil")]
+                let rest_clock = crate::hil::sim_time::now();
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_timer_expired", desc = "Whether the rest timer has run out, so the OCV snapshot is being refreshed every cycle.", "{=bool}", rest_clock.is_some_and(|now| tracker.rest_timer.is_some_and(|deadline| deadline.past_at(now))));
+                #[cfg(feature = "hil")]
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/sim_clock", desc = "Whether the model's clock can be read. False until the rig has answered RDHILTIME, and while it is false the rest timer is held cleared so no OCV snapshot is taken.", "{=bool}", rest_clock.is_some());
                 defmt_monitor::monitor!("AnalyzerDebug/Ocv/secs_since_settled", desc = "Seconds since the last OCV snapshot was taken. NaN if none has been taken yet.", "{=f32}", ocv().try_partial_get(|snapshot| snapshot.age().as_millis() as f32 / 1000.0).unwrap_or(f32::NAN));
                 defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_current_source", desc = "Which instrument the current that judged rest came from. None until one has a fresh reading.", "{}", crate::validated::pack_current().map(|current| current.source()));
             }

@@ -3,7 +3,6 @@
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embassy_sync::watch::{AnonReceiver, Receiver, Watch};
 
-/// Watch that lets you observe values, but not publish them.
 #[repr(transparent)]
 pub struct UnwriteableWatch<M: RawMutex, T: Clone, const N: usize> {
     inner: Watch<M, T, N>,

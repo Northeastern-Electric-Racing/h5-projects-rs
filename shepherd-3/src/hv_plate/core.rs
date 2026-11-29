@@ -47,9 +47,7 @@ pub enum ChipState {
     Unconfigured,
 }
 
-/// Holds the ADBMS2950B device api
 struct HvPlate {
-    /// isoSPI break detection and failover.
     recovery_service: isospi_recovery::Service,
     /// Whether [`Self::configure`] has landed and nothing has undone it since.
     configured: bool,
@@ -92,10 +90,8 @@ impl HvPlate {
 
     /// Keeps the chip configured and the isoSPI link on a working port.
     async fn run_service(&mut self) -> ChipState {
-        // Either have to re-configure the chip or do nothing after performing the recovery service's tick.
         let recovery_action = self.recovery_service.tick(self.api, Instant::now());
 
-        // Report isoSPI link health as a fault
         let report = if self.recovery_service.state().is_exhausted() { crate::faults::PassFailAction::NotifyBad } else { crate::faults::PassFailAction::NotifyOkay };
         let _ = crate::faults::try_queue(crate::faults::FaultCommand::HvPlateCommsFault(report));
 
@@ -197,7 +193,6 @@ impl HvPlate {
             }
         }
 
-        // Finished configuring
         self.configured = true;
         defmt::info!("HvPlate: startup complete.");
         Ok(())
@@ -421,12 +416,11 @@ pub mod task {
         let mut ticker = Ticker::every(PERIOD);
         let mut tick_count: u32 = 0;
         // Expired, so the first pass confirms rather than trusting a cache nothing has written yet.
-        let mut relay_confirm_deadline = Deadline::expired();
+        let mut relay_confirm_deadline = Deadline::expire_at_beginning_of_time();
 
         loop {
             let tick_start = Instant::now();
 
-            // Run startup and break detection + recovery
             let chip_restarted = match hv_plate.run_service().await {
                 ChipState::Steady => false,
                 ChipState::Restarted => true,
@@ -438,7 +432,6 @@ pub mod task {
                 },
             };
 
-            // Read current and voltage sense registers
             let snap_ok = match hv_plate.job_update_snap_registers().await {
                 Ok(()) => true,
                 Err(err) => {
@@ -460,7 +453,6 @@ pub mod task {
                 signal::HV_PLATE_FRESH_DATA_SIGNAL.signal();
             }
 
-            // Control relay and read back its state
             let want_closed = relay::requested() == relay::RelayRequest::Closed;
             let wanted = if want_closed { relay::RelayState::Closed } else { relay::RelayState::Open };
             let confirm = wanted != relay::state() || relay_confirm_deadline.past();

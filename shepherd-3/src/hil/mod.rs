@@ -13,7 +13,7 @@ use embedded_hal_async::spi::{ErrorType, Operation, SpiDevice};
 
 pub mod hv_plate;
 pub mod segments;
-mod sim_time;
+pub mod sim_time;
 
 const BAUDRATE: u32 = 115_200;
 const READ_TIMEOUT: Duration = Duration::from_secs(1);
