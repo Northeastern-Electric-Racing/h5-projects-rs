@@ -169,7 +169,7 @@ pub fn trigger_fault(fault: Fault) {
 pub async fn fault_task() {
     let mut faults = AllFaults::new();
 
-    const TIMEOUT_DURATION: Duration = Duration::from_millis(5000);
+    const TIMEOUT_DURATION: Duration = Duration::from_millis(500);
 
     loop {
         let deadline = faults.expirations.iter().min().unwrap_or(&Instant::MAX);
