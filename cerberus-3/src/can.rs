@@ -153,6 +153,7 @@ pub fn init(
 
 pub fn send_outgoing(frame: Frame) {
     if OUTGOING.try_send(frame).is_err() {
+        OUTGOING.clear();
         trigger_fault(faults::Fault::CAN_OUTGOING_FAULT);
     }
 }
