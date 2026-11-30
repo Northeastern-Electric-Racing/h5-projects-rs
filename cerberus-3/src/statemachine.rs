@@ -6,7 +6,8 @@ use crate::pedals::get_accel_pressed;
 use crate::pedals::get_brake_pressed;
 use crate::pedals::get_launch_control_enabled;
 use crate::pedals::get_torque_limit;
-use crate::{shutdown, can, faults, dti, rtds};
+use crate::shutdown::BmsShutdownState;
+use crate::{can, dti, faults, rtds, shutdown};
 use cangen::ToCanFrame;
 use core::cell::Cell;
 use defmt::{bitflags, debug, info, warn};
@@ -22,7 +23,6 @@ use uom::si::f32::Velocity;
 use uom::si::ratio::percent;
 use uom::si::velocity::mile_per_hour;
 use variant_count::VariantCount;
-use crate::shutdown::BmsShutdownState;
 
 const STATE_TRANSITION_QUEUE_SIZE: usize = 4;
 const STATE_TRANSITION_ERROR_CLEAR_TIMEOUT: Duration = Duration::from_millis(3000);

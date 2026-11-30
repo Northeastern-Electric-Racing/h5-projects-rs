@@ -31,7 +31,7 @@ bind_interrupts!(struct Irqs {
 });
 
 /// Capacity of each CAN channel, in `Frame`s.
-pub const CHANNEL_SIZE: usize = 256;
+pub const CHANNEL_SIZE: usize = 32;
 
 /// Frames received off the bus, waiting to be parsed by the rest of the program.
 static INCOMING: Channel<ThreadModeRawMutex, Frame, CHANNEL_SIZE> = Channel::new();
