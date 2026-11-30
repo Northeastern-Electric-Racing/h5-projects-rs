@@ -175,7 +175,6 @@ pub fn fault_active(fault: Fault) -> bool {
 #[embassy_executor::task]
 pub async fn fault_task() {
     let mut faults = AllFaults::new();
-    let mut was_can_faulted = false;
 
     const TIMEOUT_DURATION: Duration = Duration::from_millis(500);
 
@@ -202,13 +201,9 @@ pub async fn fault_task() {
                 {
                     statemachine::set_fault_state().await;
                 }
-                was_can_faulted = new_fault == Fault::CAN_OUTGOING_FAULT;
             }
             Either3::Third(_) => {}
         };
-        if !was_can_faulted {
-            can::send_outgoing(faults.as_can_frame());
-        }
         ACTIVE_FAULTS.store(faults.bitmap(), Ordering::Relaxed);
     }
 }
