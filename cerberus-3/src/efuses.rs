@@ -441,8 +441,9 @@ impl Efuse {
                     value2: || COOLING_OFF_TEMP,
                     operation: PredicateOperation::LEQ,
                 }),
-                frame_for::<cangen::SpareEfuse>, 
-            ).with_min_switch_interval(PUMP_SWITCH_INTERVAL),
+                frame_for::<cangen::SpareEfuse>,
+            )
+            .with_min_switch_interval(PUMP_SWITCH_INTERVAL),
         ]
     }
 
@@ -543,9 +544,10 @@ pub async fn efuse_task(pins: EfusePins) {
                 .with_temp(bms::get_battery_box_temp().get::<degree_celsius>())
                 .to_can_frame(),
         );
-        can::send_outgoing(cangen::BrakeStateAsReportedByVcu::new()
-            .with_brake_state(pedals::get_brake_pressed())
-            .to_can_frame()
+        can::send_outgoing(
+            cangen::BrakeStateAsReportedByVcu::new()
+                .with_brake_state(pedals::get_brake_pressed())
+                .to_can_frame(),
         );
 
         Timer::after(EFUSE_PERIOD).await;
