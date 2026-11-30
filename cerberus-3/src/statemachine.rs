@@ -266,7 +266,7 @@ impl CerberusState {
                     return Err(());
                 }
 
-                if dti::get_velocity() >= Velocity::new::<mile_per_hour>(1.0) {
+                if dti::get_velocity().abs() >= Velocity::new::<mile_per_hour>(1.0) {
                     self.set_error(TransitionError::ENTER_GAMES_WHILE_MOVING);
                     return Err(());
                 }
@@ -288,7 +288,7 @@ impl CerberusState {
             TransitionCommands::DECREMENT => self.transition_nero_state(self.nero_menu.prev()),
             TransitionCommands::SELECT => self.select(),
             TransitionCommands::HOME => {
-                if dti::get_velocity() >= Velocity::new::<mile_per_hour>(0.1) {
+                if dti::get_velocity().abs() >= Velocity::new::<mile_per_hour>(0.1) {
                     return Err(());
                 }
 

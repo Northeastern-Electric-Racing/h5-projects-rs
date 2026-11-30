@@ -1,10 +1,9 @@
 //! Handles sending and receiving data from the motor controller over CAN.
 //! Also holds the buffer to smooth out acceleration and regen commands.
 
-use core::cell::RefCell;
-use core::f32::consts::PI;
-
+use crate::can;
 use cangen::ToCanFrame;
+use core::cell::RefCell;
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use uom::ConstZero;
@@ -13,8 +12,6 @@ use uom::si::f32::{AngularVelocity, Torque, Velocity};
 use uom::si::f32::{ElectricCurrent, Length, ThermodynamicTemperature as Temperature};
 use uom::si::length::inch;
 use uom::si::torque::newton_meter;
-
-use crate::can;
 
 pub const SAMPLES: usize = 3;
 pub const POLE_PAIRS: f32 = 10.0;
@@ -145,8 +142,8 @@ pub fn get_motor_temp() -> Temperature {
 }
 
 pub fn get_velocity() -> Velocity {
-    let circumference_m = Length::new::<inch>(TIRE_DIAMETER_INCHES) * PI;
-    circumference_m * get_rpm() / GEAR_RATIO / 60.0
+    let wheel_radius = Length::new::<inch>(TIRE_DIAMETER_INCHES / 2.0);
+    wheel_radius * get_rpm() / GEAR_RATIO
 }
 
 pub fn set_rpm(rpm: AngularVelocity) {

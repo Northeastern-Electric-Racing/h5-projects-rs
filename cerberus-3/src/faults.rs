@@ -2,17 +2,16 @@
 //! Faults are reported over CAN and can be triggered by any task using the `trigger_fault` function.
 //! The fault task will handle the rest.
 
+use crate::can;
+use crate::statemachine::{self, set_ready_state};
+use cangen::ToCanFrame;
+use core::sync::atomic::{AtomicU32, Ordering};
 use defmt::warn;
 use embassy_futures::select::{Either3, select3};
 use embassy_stm32::{can::Frame, gpio::Output};
 use embassy_sync::{blocking_mutex::raw::ThreadModeRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Timer};
 use strum::{EnumCount, FromRepr};
-
-use cangen::ToCanFrame;
-
-use crate::can;
-use crate::statemachine::{self, set_ready_state};
 
 #[allow(non_camel_case_types)]
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy, FromRepr, EnumCount, defmt::Format)]
@@ -42,6 +41,7 @@ const _: () = assert!(Fault::COUNT <= 32);
 
 const FAULT_CHANNEL_SIZE: usize = 32;
 
+static ACTIVE_FAULTS: AtomicU32 = AtomicU32::new(0);
 static INBOUND_FAULTS: Channel<ThreadModeRawMutex, Fault, FAULT_CHANNEL_SIZE> = Channel::new();
 
 impl Fault {
@@ -85,7 +85,7 @@ impl AllFaults {
         self.faults
     }
 
-    pub fn get_fault(&self, fault: Fault) -> bool {
+    fn get_fault(&self, fault: Fault) -> bool {
         self.faults & fault.as_bitmap_component() != 0
     }
 
@@ -93,7 +93,7 @@ impl AllFaults {
         self.faults != 0
     }
 
-    pub fn critical_fault_present(&self) -> bool {
+    fn critical_fault_present(&self) -> bool {
         self.faults & Fault::CRITICAL_MASK != 0
     }
 
@@ -105,7 +105,7 @@ impl AllFaults {
         self.expirations[fault as usize] = Instant::now() + fault.get_timeout();
     }
 
-    pub fn reset_fault(&mut self, fault: Fault) {
+    fn reset_fault(&mut self, fault: Fault) {
         self.faults &= !fault.as_bitmap_component();
         self.expirations[fault as usize] = Instant::MAX;
     }
@@ -167,10 +167,15 @@ pub fn trigger_fault(fault: Fault) {
     }
 }
 
+pub fn fault_active(fault: Fault) -> bool {
+    ACTIVE_FAULTS.load(Ordering::Relaxed) & fault.as_bitmap_component() != 0
+}
+
 /// To trigger a fault, simply append it to the channel and the task takes care of the rest
 #[embassy_executor::task]
 pub async fn fault_task() {
     let mut faults = AllFaults::new();
+    let mut was_can_faulted = false;
 
     const TIMEOUT_DURATION: Duration = Duration::from_millis(500);
 
@@ -190,17 +195,21 @@ pub async fn fault_task() {
                     set_ready_state().await;
                 }
             }
-            Either3::Second(newfault) => {
-                faults.set_fault(newfault);
+            Either3::Second(new_fault) => {
+                faults.set_fault(new_fault);
                 if faults.critical_fault_present()
                     && statemachine::get_func_state() != statemachine::FuncState::Faulted
                 {
                     statemachine::set_fault_state().await;
                 }
+                was_can_faulted = new_fault == Fault::CAN_OUTGOING_FAULT;
             }
             Either3::Third(_) => {}
         };
-        can::send_outgoing(faults.as_can_frame());
+        if !was_can_faulted {
+            can::send_outgoing(faults.as_can_frame());
+        }
+        ACTIVE_FAULTS.store(faults.bitmap(), Ordering::Relaxed);
     }
 }
 

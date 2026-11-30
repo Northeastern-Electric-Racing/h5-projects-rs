@@ -16,7 +16,8 @@ use uom::si::thermodynamic_temperature::degree_celsius;
 use variant_count::VariantCount;
 
 use crate::adc::{self, AdcMuxData};
-use crate::{bms, can, dti, pedals};
+use crate::faults::Fault;
+use crate::{bms, can, dti, faults, pedals};
 
 const V_REF: f32 = 3.3;
 const MAX_TWELVE_BIT_RESOLUTION: u16 = 4095;
@@ -391,7 +392,13 @@ impl Efuse {
                 47.0,
                 EfuseControlState::EfuseAuto,
                 Some(AutoPredicate {
-                    value1: || dti::get_motor_temp().get::<degree_celsius>(),
+                    value1: || {
+                        if !faults::fault_active(Fault::MOTOR_TEMP_SENSOR_FAULT) {
+                            dti::get_motor_temp().get::<degree_celsius>()
+                        } else {
+                            0.0
+                        }
+                    },
                     value2: || COOLING_ON_TEMP,
                     operation: PredicateOperation::GREQ,
                 }),
