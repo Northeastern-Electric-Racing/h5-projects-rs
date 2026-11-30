@@ -2,7 +2,6 @@
 //! Faults are reported over CAN and can be triggered by any task using the `trigger_fault` function.
 //! The fault task will handle the rest.
 
-use crate::can;
 use crate::statemachine::{self, set_ready_state};
 use cangen::ToCanFrame;
 use core::sync::atomic::{AtomicU32, Ordering};
