@@ -8,6 +8,8 @@ use embassy_sync::channel::Channel;
 use embassy_time::Timer;
 use nereth::{NerEth, topics};
 
+use crate::{faults, faults::Fault};
+
 const ID: u8 = 4;
 
 pub struct EthernetResources {
@@ -64,8 +66,11 @@ pub async fn ethernet_task(spawner: Spawner, r: EthernetResources) {
 
     loop {
         let packet = OUTGOING.receive().await;
-        publishers[packet.topic as usize]
+        if publishers[packet.topic as usize]
             .send_values(packet.values)
-            .await;
+            .await
+        {
+            faults::INBOUND_FAULTS.send(Fault::ETHERNET_FAULT).await;
+        }
     }
 }
