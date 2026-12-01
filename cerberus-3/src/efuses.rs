@@ -479,7 +479,7 @@ pub async fn efuse_task(pins: EfusePins) {
                     }
 
                     if efuse.is_faulted() {
-                        faults::INBOUND_FAULTS.send(Fault::EFUSE_FAULT).await;
+                        faults::trigger_fault(Fault::EFUSE_FAULT);
                     }
                 }
             }

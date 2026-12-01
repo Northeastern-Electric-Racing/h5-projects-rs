@@ -55,22 +55,21 @@ pub async fn ethernet_task(spawner: Spawner, r: EthernetResources) {
         Ok(eth) => eth,
         Err(e) => {
             defmt::error!("Failed to initialize ethernet: {:?}", e);
+            faults::trigger_fault(Fault::ETHERNET_FAULT);
             return;
         }
     };
 
     let Some(mut publishers) = Topic::publishers(&eth).await else {
         defmt::error!("Failed to get publishers");
+        faults::trigger_fault(Fault::ETHERNET_FAULT);
         return;
     };
 
     loop {
         let packet = OUTGOING.receive().await;
-        if publishers[packet.topic as usize]
+        publishers[packet.topic as usize]
             .send_values(packet.values)
-            .await
-        {
-            faults::INBOUND_FAULTS.send(Fault::ETHERNET_FAULT).await;
-        }
+            .await;
     }
 }

@@ -42,7 +42,7 @@ const _: () = assert!(Fault::COUNT <= 32);
 
 const FAULT_CHANNEL_SIZE: usize = 32;
 
-pub static INBOUND_FAULTS: Channel<ThreadModeRawMutex, Fault, FAULT_CHANNEL_SIZE> = Channel::new();
+static INBOUND_FAULTS: Channel<ThreadModeRawMutex, Fault, FAULT_CHANNEL_SIZE> = Channel::new();
 
 impl Fault {
     pub fn is_critical(&self) -> bool {
