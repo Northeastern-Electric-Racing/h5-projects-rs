@@ -3,6 +3,7 @@
 //! determines how to handle the torque and regen
 //! values based on the current drive mode.
 
+use crate::bms;
 use crate::can;
 use crate::dti;
 use crate::statemachine;
@@ -25,10 +26,6 @@ use uom::si::torque::newton_meter;
 
 fn get_traction_control() -> f32 {
     0.0
-}
-
-fn is_not_precharge() -> bool {
-    false
 }
 
 fn tc_process() {}
@@ -164,14 +161,18 @@ mod locks {
                 Locks::BrakeSc => {
                     faults::trigger_fault(faults::Fault::ONBOARD_BRAKE_SHORT_CIRCUIT_FAULT);
                 }
-                Locks::AccelOc => {}
-                Locks::AccelSc => {}
-                Locks::AccelDiff => {}
+                Locks::AccelOc => {
+                    faults::trigger_fault(faults::Fault::ONBOARD_ACCEL_OPEN_CIRCUIT_FAULT);
+                }
+                Locks::AccelSc => {
+                    faults::trigger_fault(faults::Fault::ONBOARD_ACCEL_SHORT_CIRCUIT_FAULT);
+                }
+                Locks::AccelDiff => {
+                    faults::trigger_fault(faults::Fault::ONBOARD_PEDAL_DIFFERENCE_FAULT);
+                }
                 Locks::BspdPref => {}
                 Locks::BmsNotPrechargedYet => {}
             }
-            // todo: call the appropriate fault
-            defmt::error!("Fault queued: {:?}", fault);
         }
 
         pub(super) fn unset_lock(&mut self, fault: Locks) {
@@ -251,8 +252,8 @@ mod locks {
                     || dc_current > ElectricCurrent::new::<ampere>(10.0))
             {
                 self.motor_disabled = true;
-                // TODO: queue BSPD_prefault
-                self.queue_fault(Locks::BspdPref);
+
+                faults::trigger_fault(faults::Fault::BSPD_PREFAULT);
                 self.set_lock(Locks::BspdPref);
             }
 
@@ -768,7 +769,7 @@ pub async fn pedals_task(r: analog::AdcPedalsResources) -> ! {
             ElectricCurrent::new::<ampere>(0.0),
         );
 
-        if is_not_precharge() {
+        if !bms::get_precharge_state() {
             drive_lock.set_lock(locks::Locks::BmsNotPrechargedYet);
         } else {
             drive_lock.unset_lock(locks::Locks::BmsNotPrechargedYet);
@@ -776,7 +777,6 @@ pub async fn pedals_task(r: analog::AdcPedalsResources) -> ! {
 
         if drive_lock.any_locked() {
             dti::set_torque(Torque::new::<newton_meter>(0.0)).await;
-            debug!("Drive locked due to faults: {:?}", drive_lock.drive_locks);
         } else {
             tc_process();
 
