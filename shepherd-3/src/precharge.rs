@@ -2,33 +2,28 @@ use crate::helpers::moving_average::MovingAverage;
 use crate::helpers::debouncer::Debouncer;
 use crate::segments::NUM_CELLS_TOTAL;
 use crate::units::{Voltage, volt};
+use crate::validated::Sourced;
 use embassy_time::{Duration, Instant};
 
 pub use task::precharge_task;
 
-/// Per cell, so the gate tracks the cell count under `four-segments`. The undervoltage limit: below it there is no pack worth judging.
 const MINIMUM_CELL_VOLTAGE: Voltage = Voltage::from_volts(2.5);
 const MINIMUM_PACK_VOLTAGE: Voltage = MINIMUM_CELL_VOLTAGE.scale(NUM_CELLS_TOTAL as f32);
 const BATT_VOLT_BUFFER: Voltage = Voltage::from_volts(10.0);
 
-/// Whether `batt` is plausible enough to compare TS against.
-fn pack_present(batt: Voltage) -> bool {
+fn is_battery_up(batt: Voltage) -> bool {
     batt >= MINIMUM_PACK_VOLTAGE - BATT_VOLT_BUFFER
 }
 
 #[derive(Copy, Clone)]
 struct Inputs {
-    /// `None` when nothing is currently reporting TS voltage.
-    ts: Option<crate::validated::Sourced<Voltage>>,
-    batt: Voltage,
+    batt: Option<Sourced<Voltage>>,
+    ts: Option<Sourced<Voltage>>,
 }
 
-/// TS as a fraction of pack, at or above which the bus counts as charged.
-const TRIGGER_RATIO: f32 = 0.90;
-/// Depth of the averaging window on both bus voltages.
+const PRECHARGE_TRIGGER_RATIO: f32 = 0.90;
 const NUM_SAMPLES: usize = 5;
-/// Minimum dwell between relay transitions, in either direction. A dwell the bus lives through, not one the MCU measures: it is the bus that has to hold.
-const TOGGLE_TIME: Duration = Duration::from_millis(200);
+const PRECHARGE_TOGGLE_DEBOUNCE_TIME: Duration = Duration::from_millis(200);
 
 use crate::hv_plate::RelayRequest;
 
@@ -49,40 +44,40 @@ impl Precharge {
         }
     }
 
-    /// Ticks the precharge logic and commands the plate with the result.
-    fn tick(&mut self, now: Instant, inputs: Option<Inputs>, hv_permitted: bool) -> RelayRequest {
-        let state_from_ts_batt_volts = match inputs {
-            Some(Inputs { ts: Some(ts), batt }) => {
+    fn tick(&mut self, now: Instant, Inputs { batt, ts }: Inputs, hv_permitted: bool) -> RelayRequest {
+        let state_from_ts_batt_volts = match (batt, ts) {
+            // Calculate state when both points are present
+            (Some(batt), Some(ts)) => {
                 self.ts.push(ts.get().get::<volt>());
-                self.batt.push(batt.get::<volt>());
+                self.batt.push(batt.get().get::<volt>());
 
                 let (ts_avg, batt_avg) = (Voltage::from_volts(self.ts.get()), Voltage::from_volts(self.batt.get()));
-                if pack_present(batt_avg) && ts_avg >= batt_avg * TRIGGER_RATIO { RelayRequest::Closed } else { RelayRequest::Open }
+                if is_battery_up(batt_avg) && ts_avg >= batt_avg * PRECHARGE_TRIGGER_RATIO { RelayRequest::Closed } else { RelayRequest::Open }
             },
 
-            // The bus cannot be shown to be charged. BATT is still averaged: it is the reference the ratio is taken against.
-            Some(Inputs { ts: None, batt }) => {
-                self.batt.push(batt.get::<volt>());
+            // Only push to batt moving average
+            (Some(batt), None) => {
+                self.batt.push(batt.get().get::<volt>());
                 RelayRequest::Open
             },
 
-            // Default to open if we can't read inputs (gets debounced anyway)
-            None => RelayRequest::Open,
+            // We can't do anything and open gets debounced anyway.
+            (None, _) => RelayRequest::Open,
         };
 
         match (hv_permitted, self.requested_state) {
-            // The acc shutdown loop outranks everything below it, the latch included.
+            // The acc shutdown loop outranks everything -> open relay
             (false, _) => {
                 self.requested_state = RelayRequest::Open;
                 self.to_closed.reset();
             },
 
-            // LATCHED. Once closed the relay stays closed; only an unpermitted loop reopens it.
+            // LATCHED. A closed relay should stay closed
             (true, RelayRequest::Closed) => {},
 
-            // Not latched, so a charged bus held for TOGGLE_TIME closes the relay.
+            // Not latched, so a charged bus held for PRECHARGE_TOGGLE_DEBOUNCE_TIME closes the relay.
             (true, RelayRequest::Open) => {
-                if self.to_closed.calculate(state_from_ts_batt_volts == RelayRequest::Closed, TOGGLE_TIME, now) {
+                if self.to_closed.calculate(state_from_ts_batt_volts == RelayRequest::Closed, PRECHARGE_TOGGLE_DEBOUNCE_TIME, now) {
                     self.transition_to(RelayRequest::Closed);
                 }
             },
@@ -91,18 +86,7 @@ impl Precharge {
         self.requested_state
     }
 
-    /// What to request on a rig whose model has not answered, so [`TOGGLE_TIME`] cannot be timed:
-    /// clear the dwell and leave the relay where it is.
-    #[cfg(feature = "hil")]
-    fn hold(&mut self, hv_permitted: bool) -> RelayRequest {
-        self.to_closed.reset();
-        if !hv_permitted {
-            self.requested_state = RelayRequest::Open;
-        }
-        self.requested_state
-    }
-
-    /// Moves to `next`, clearing every debouncer, so transitions can only happen in [`TOGGLE_TIME`].
+    /// Moves to `next`, clearing every debouncer, so transitions can only happen in [`PRECHARGE_TOGGLE_DEBOUNCE_TIME`].
     fn transition_to(&mut self, next: RelayRequest) {
         if self.requested_state == next {
             return;
@@ -124,6 +108,15 @@ impl Precharge {
     /// Averaged BATT-side voltage, in volts, or `None` if the plate has never read BATT.
     const fn batt_average(&self) -> Option<f32> {
         if self.batt.seeded() { Some(self.batt.get()) } else { None }
+    }
+
+    #[cfg(feature = "hil")]
+    fn hold(&mut self, hv_permitted: bool) -> RelayRequest {
+        self.to_closed.reset();
+        if !hv_permitted {
+            self.requested_state = RelayRequest::Open;
+        }
+        self.requested_state
     }
 }
 
@@ -153,27 +146,20 @@ mod weld {
             Self { still_contacting: Debouncer::new() }
         }
 
-        /// On a rig whose model has not answered the bleed window cannot be timed, which is not the same as the contacts being fine -- hence [`WeldState::Unknown`], not Clear.
-        #[cfg(feature = "hil")]
-        pub fn hold(&mut self) -> WeldState {
-            self.still_contacting.reset();
-            WeldState::Unknown
-        }
-
-        pub fn tick(&mut self, now: Instant, inputs: Option<Inputs>, relay_open: bool) -> WeldState {
+        pub fn tick(&mut self, now: Instant, Inputs { batt, ts }: Inputs, relay_open: bool) -> WeldState {
             // Not a test we can run. Clear the timer so the next real window starts from zero.
-            let Some(inputs) = inputs.filter(|inputs| relay_open && pack_present(inputs.batt)) else {
+            let Some(batt) = batt.filter(|batt| relay_open && is_battery_up(batt.get())) else {
                 self.still_contacting.calculate(false, SETTLE, now);
                 return WeldState::Unknown;
             };
 
             // No TS reading means no verdict: a quiet bus and a disconnected sensor look the same.
-            let Some(ts) = inputs.ts else {
+            let Some(ts) = ts else {
                 self.still_contacting.calculate(false, SETTLE, now);
                 return WeldState::Unknown;
             };
 
-            let ts_still_up = ts.get() >= inputs.batt * RATIO;
+            let ts_still_up = ts.get() >= batt.get() * RATIO;
 
             if self.still_contacting.calculate(ts_still_up, SETTLE, now) {
                 WeldState::Welded
@@ -182,6 +168,12 @@ mod weld {
             } else {
                 WeldState::Clear
             }
+        }
+
+        #[cfg(feature = "hil")]
+        pub fn hold(&mut self) -> WeldState {
+            self.still_contacting.reset();
+            WeldState::Unknown
         }
     }
 }
@@ -211,30 +203,33 @@ mod task {
         loop {
             ticker.next().await;
 
-            // `None` until the plate has read BATT at least once.
-            let batt_voltage_op = crate::validated::batt_voltage();
-            let inputs = batt_voltage_op.map(|batt_voltage| Inputs { ts: crate::validated::ts_voltage(), batt: batt_voltage.get() });
+            // Each channel carries its own validity: either can be absent without the other going dark.
+            let inputs = Inputs {
+                batt: crate::validated::batt_voltage(),
+                ts: crate::validated::ts_voltage(),
+            };
 
             let shutdown_closed = shutdown::circuit_closed();
             let relay_detected_state = hv_plate::relay_state();
             let relay_open = !shutdown_closed || matches!(relay_detected_state, hv_plate::RelayState::Open);
 
-            // `TOGGLE_TIME` and the bleed window are dwells the bus lived through, so on a rig they
-            // are counted on the model's clock rather than the MCU's.
-            #[cfg(not(feature = "hil"))]
-            let (requested, detected_weld_state) = {
-                let now = Instant::now();
-                (precharge.tick(now, inputs, shutdown_closed), weld_detector.tick(now, inputs, relay_open))
+            // Tick precharge and weld detector state
+            let (precharge_request, detected_weld_state) = {
+                #[cfg(not(feature = "hil"))]
+                {
+                    let now = Instant::now();
+                    (precharge.tick(now, inputs, shutdown_closed), weld_detector.tick(now, inputs, relay_open))
+                }
+
+                // HIL: The sim time is not gauranteed to be present so we need to hold/reset the statemachines.
+                #[cfg(feature = "hil")]
+                match crate::hil::sim_time::now() {
+                    Some(now) => (precharge.tick(now, inputs, shutdown_closed), weld_detector.tick(now, inputs, relay_open)),
+                    None => (precharge.hold(shutdown_closed), weld_detector.hold()),
+                }
             };
 
-            // Until the model answers neither machine has evidence anything has been held, so both hold where they are.
-            #[cfg(feature = "hil")]
-            let (requested, detected_weld_state) = match crate::hil::sim_time::now() {
-                Some(now) => (precharge.tick(now, inputs, shutdown_closed), weld_detector.tick(now, inputs, relay_open)),
-                None => (precharge.hold(shutdown_closed), weld_detector.hold()),
-            };
-
-            crate::hv_plate::request_relay(requested);
+            crate::hv_plate::request_relay(precharge_request);
 
             if detected_weld_state != weld_state {
                 match detected_weld_state {
@@ -256,7 +251,7 @@ mod task {
                 defmt::trace!("HvPlate: precharge: {}", precharge.requested_state());
 
                 // The AIRs may close on a reported TS, so which instrument supplied it is safety-relevant.
-                defmt_monitor::monitor!("HvPlate/Precharge/TsSource", desc = "Which instrument supplied the TS voltage the AIRs are decided on. Anything but Plate means the bus is being judged from across the contactor; None means no source has one.", "{}", inputs.and_then(|reading| reading.ts).map(|ts| ts.source()));
+                defmt_monitor::monitor!("HvPlate/Precharge/TsSource", desc = "Which instrument supplied the TS voltage the AIRs are decided on. Anything but Plate means the bus is being judged from across the contactor; None means no source has one.", "{}", inputs.ts.map(|ts| ts.source()));
 
                 let (ts, batt) = (precharge.ts_average(), precharge.batt_average());
                 let ratio = match (ts, batt) {
@@ -272,7 +267,7 @@ mod task {
                     "HvPlate/Precharge/PlateAgeMs",
                     desc = "Age of the plate's BATT reading when precharge looked, in ms. This is what PLATE_MAX_AGE is judged against: once it reaches that, the reading is dropped and precharge loses the input entirely. Compare the two to see how much headroom the rig actually leaves. NaN before the plate has read once.",
                     "{=f32}",
-                    batt_voltage_op.map_or(f32::NAN, |batt| batt.age().as_millis() as f32)
+                    inputs.batt.map_or(f32::NAN, |batt| batt.age().as_millis() as f32)
                 );
                 #[cfg(feature = "hil")]
                 defmt_monitor::monitor!("HvPlate/Precharge/SimClock", desc = "Whether the model's clock can be read. False until the rig has answered RDHILTIME, and while it is false the relay cannot close however charged the bus looks.", "{=bool}", crate::hil::sim_time::now().is_some());

@@ -70,7 +70,7 @@ const PLATE_MAX_AGE: Duration = Duration::from_millis(1_000);
 /// Generous next to any sender's frame rate, so a single dropped frame does not flap the source.
 const REPORTED_MAX_AGE: Duration = Duration::from_millis(1_000);
 
-// u_TODO: bring in Segments as source here
+// u_TODO: maybe bring in Segments as source here
 #[derive(Copy, Clone, PartialEq, Eq)]
 #[derive(defmt::Format)]
 pub enum Source {
@@ -121,17 +121,17 @@ fn from_reporter<T: Copy>(claim: Option<reported::Claim<T>>) -> Option<Sourced<T
     claim.filter(|claim| claim.value.is_fresh(REPORTED_MAX_AGE)).map(|claim| Sourced { value: claim.value, source: Source::Reported(claim.from) })
 }
 
-/// Pack current, discharge positive.
+/// Pack current - discharge positive
 pub fn pack_current() -> Option<Sourced<Current>> {
     from_plate(hv_plate::instant_current()).or_else(|| from_reporter(reported::pack_current()))
 }
 
-/// BATT-side voltage, off the plate's own divider. No node reports this one, so there is no failover.
+/// BATT-side voltage
 pub fn batt_voltage() -> Option<Sourced<Voltage>> {
     from_plate(hv_plate::instant_batt_voltage())
 }
 
-/// Tractive-system voltage, off the 2950's divider behind GPO2 or whoever else is talking.
+/// Tractive-system voltage
 pub fn ts_voltage() -> Option<Sourced<Voltage>> {
     from_plate(hv_plate::ts_voltage()).or_else(|| from_reporter(reported::ts_voltage()))
 }

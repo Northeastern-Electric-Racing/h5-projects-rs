@@ -2,19 +2,17 @@
 #![cfg_attr(not(defmt_monitor), allow(dead_code))]
 
 use embassy_time::{Duration, Instant};
-use crate::helpers::snapshot_cell::SnapshotCell;
 use crate::helpers::stamped::Stamped;
+use crate::helpers::snapshot_cell::SnapshotCell;
 use crate::hv_plate::{self, Measurement};
 use crate::units::{Current, Ratio, Voltage};
 
 /// 3p of 5 Ah cells, in microcoulombs
 const CAPACITY_MICROCOULOMBS: i64 = 5 * 3 * 3600 * 1_000_000;
-
-/// Shortest gap between two references, on the same clock the charge between them is integrated against.
-const SEED_MIN_INTERVAL: Duration = Duration::from_secs(10);
-
 /// How stale a snapshot may be and still be referenced off. Asks whether the OCV tracker is still publishing, not how long the pack has sat.
 const SEED_MAX_AGE: Duration = Duration::from_secs(1);
+/// If wheen seeding we see a `drift` larger than this we will print that using `info!`
+const NOTABLE_DRIFT: f32 = 0.01;
 
 fn soc_from_ocv(ocv: Voltage) -> Option<f32> {
     use uom::si::electric_potential::volt;
@@ -47,11 +45,13 @@ impl Reference {
 struct Counter {
     microcoulombs: i64,
     reference: Option<Reference>,
-    state_of_charge: Option<f32>,
+    soc: Option<f32>,
     drift: f32,
     seeded_from: Option<Instant>,
-    /// When the last reference was taken, which [`SEED_MIN_INTERVAL`] is measured from.
+    /// When the last reference was taken. Reported, so a reader can tell how stale the anchor is.
     last_seed_at: Option<Instant>,
+    /// Whether the last snapshot was rejected, so a pack sitting outside the curve says so once.
+    ocv_out_of_range: bool,
 }
 
 impl Counter {
@@ -59,10 +59,11 @@ impl Counter {
         Self {
             microcoulombs: 0,
             reference: None,
-            state_of_charge: None,
+            soc: None,
             drift: 0.0,
             seeded_from: None,
             last_seed_at: None,
+            ocv_out_of_range: false,
         }
     }
 
@@ -73,16 +74,11 @@ impl Counter {
         }
     }
 
-    /// Latches a [`Reference`] at the current total, at most once per [`SEED_MIN_INTERVAL`].
+    /// Latches a [`Reference`] at the current total, once per OCV snapshot. A rested pack keeps
+    /// publishing fresh ones, and each is a better-relaxed anchor than the last, so each is taken.
     fn seed(&mut self, now: Instant, reading: Stamped<Voltage>) {
         // Already referenced off this snapshot, which also stops a stale one being re-used once the stamp stops advancing.
         if self.seeded_from == Some(reading.at()) {
-            return;
-        }
-
-        if let Some(last_seed_at) = self.last_seed_at
-            && now.saturating_duration_since(last_seed_at) < SEED_MIN_INTERVAL
-        {
             return;
         }
 
@@ -90,23 +86,31 @@ impl Counter {
             return;
         };
 
-        let Some(soc) = soc_from_ocv(min_cell_ocv) else {
-            defmt::warn!("HvPlate: soc: rejected an OCV seed outside the curve's valid range.");
+        // Every rested snapshot comes through here, so this is edged rather than repeated.
+        let Some(soc_seed) = soc_from_ocv(min_cell_ocv) else {
+            if !self.ocv_out_of_range {
+                self.ocv_out_of_range = true;
+                defmt::warn!("HvPlate: soc: rejected an OCV seed outside the curve's valid range; the count is still running on its last reference.");
+            }
             return;
         };
+        self.ocv_out_of_range = false;
 
-        // `drift = coulomb_counting - from_ocv`, so positive means the count is reading higher than the pack really is.
-        self.drift = self.state_of_charge.map_or(0.0, |reported| reported - soc);
+        let first_reference = self.reference.is_none();
+        self.drift = self.soc.map_or(0.0, |counted| counted - soc_seed);
         self.seeded_from = Some(reading.at());
         self.last_seed_at = Some(now);
-        self.reference = Some(Reference { soc, microcoulombs: self.microcoulombs });
+        self.reference = Some(Reference { soc: soc_seed, microcoulombs: self.microcoulombs });
         self.calculate_soc();
 
-        defmt::info!("HvPlate: soc: referenced at {} from an OCV taken {} ms ago; drift {}.", soc, reading.age().as_millis(), self.drift);
+        // Routine references are covered by the `Soc/*` monitors; this is for the ones that mean something.
+        if first_reference || self.drift.abs() >= NOTABLE_DRIFT {
+            defmt::info!("HvPlate: soc: referenced at {} from an OCV taken {} ms ago; drift {}.", soc_seed, reading.age().as_millis(), self.drift);
+        }
     }
 
     fn calculate_soc(&mut self) {
-        self.state_of_charge = self.reference.map(|reference| reference.soc_at(self.microcoulombs));
+        self.soc = self.reference.map(|reference| reference.soc_at(self.microcoulombs));
     }
 
     /// Net charge since boot. Positive is discharge. Never reset
@@ -116,9 +120,10 @@ impl Counter {
 
     /// `None` until an OCV has seeded the count.
     const fn state_of_charge(&self) -> Option<f32> {
-        self.state_of_charge
+        self.soc
     }
 
+    /// `drift = coulomb_counting - from_ocv`, so positive means the count is reading higher than the pack really is.
     const fn drift(&self) -> f32 {
         self.drift
     }
@@ -128,90 +133,72 @@ impl Counter {
     }
 }
 
+/// Snapshot of state of SOC estimator
 #[derive(Copy, Clone)]
-pub struct SocData {
-    /// Pack current as the 2950's accumulator measured it. Positive is discharge.
-    pub shunt_current: Option<Current>,
-    /// State of charge, 0..1. `None` until an open-circuit voltage has seeded the count.
-    pub state_of_charge: Option<Ratio>,
-    /// Positive means the coulomb count was reading higher than the OCV.
+pub struct Estimate {
+    pub soc: Ratio,
     pub drift: f32,
 }
 
 #[derive(Copy, Clone)]
-pub struct SocDataHolder {
-    pub data: SocData,
-    pub last_updated: Instant,
+pub struct SocData {
+    /// Pack current as the 2950's accumulator measured it. Positive is discharge.
+    pub shunt_current: Current,
+    /// `None` until an open-circuit voltage has seeded the count.
+    pub estimate: Option<Estimate>,
 }
 
-static SOC_DATA: SnapshotCell<Option<SocDataHolder>> = SnapshotCell::new(None);
+static SOC_DATA: SnapshotCell<Option<Stamped<SocData>>> = SnapshotCell::new(None);
 
-pub fn soc_data() -> Option<SocDataHolder> {
+pub fn soc_data() -> Option<Stamped<SocData>> {
     SOC_DATA.read()
 }
 
-/// Called only by [`task`].
-fn store(data: SocData) {
-    // The MCU's clock: this stamp answers "is the estimator still running".
-    SOC_DATA.set(Some(SocDataHolder { data, last_updated: Instant::now() }));
-}
+#[embassy_executor::task]
+pub async fn soc_task() {
+    let mut counter = Counter::new();
 
-mod task {
-    use super::*;
-    use crate::ocv;
+    let mut window_recv = hv_plate::shunt_window().receiver().expect("soc: shunt window watch has no receiver slot left.");
 
-    #[embassy_executor::task]
-    pub async fn soc_task() {
-        let mut counter = Counter::new();
+    loop {
+        // One wake per closed accumulator window
+        let measurement = window_recv.changed().await.get();
 
-        let mut window_recv = hv_plate::shunt_window().receiver().expect("soc: shunt window watch has no receiver slot left.");
+        let ocv_seed = crate::ocv::ocv().try_partial_get(|snapshot| Stamped::new(snapshot.get().stats.min.value(), snapshot.at()));
 
-        loop {
-            // One wake per closed accumulator window
-            let measurement = window_recv.changed().await.get();
+        if measurement.calibrated {
+            counter.accumulate(&measurement);
+        }
 
-            let ocv_seed = ocv::ocv().try_partial_get(|snapshot| Stamped::new(snapshot.get().stats.min.value(), snapshot.at()));
+        if let Some(reading) = ocv_seed {
+            #[cfg(not(feature = "hil"))]
+            counter.seed(Instant::now(), reading);
 
-            if measurement.calibrated {
-                counter.accumulate(&measurement);
+            #[cfg(feature = "hil")]
+            if let Some(now) = crate::hil::sim_time::now() {
+                counter.seed(now, reading);
             }
+        }
 
-            // `SEED_MIN_INTERVAL` is a dwell the pack lived through, so on a rig it is counted
-            // on the model's clock rather than the MCU's.
-            if let Some(reading) = ocv_seed {
-                #[cfg(not(feature = "hil"))]
-                counter.seed(Instant::now(), reading);
+        let estimate = counter.state_of_charge().and_then(crate::units::Ratio::from_ratio).map(|soc| Estimate { soc, drift: counter.drift() });
 
-                #[cfg(feature = "hil")]
-                if let Some(now) = crate::hil::sim_time::now() {
-                    counter.seed(now, reading);
-                }
-            }
+        SOC_DATA.set(Some(Stamped::new(SocData { shunt_current: measurement.shunt_current, estimate }, Instant::now())));
 
-            store(SocData {
-                shunt_current: Some(measurement.shunt_current),
-                state_of_charge: counter.state_of_charge().and_then(crate::units::Ratio::from_ratio),
-                drift: counter.drift(),
-            });
-
-            #[cfg(defmt_monitor)]
-            {
-                defmt_monitor::monitor!("Soc/Measurement/StateOfCharge", desc = "State of charge 0..1. NaN until an open-circuit voltage has seeded the count -- the estimate does not exist yet, rather than being zero.", "{=f32}", counter.state_of_charge().unwrap_or(f32::NAN));
-                defmt_monitor::monitor!("Soc/Measurement/CC", desc = "The datasheet's CC: net charge moved since boot, in microcoulombs. Positive is discharge. Never reset -- not by a chip restart, not by a reseed.", "{=i64}", counter.cc_microcoulombs());
-                defmt_monitor::monitor!("Soc/Measurement/Drift", desc = "Gap the last accepted OCV found against the coulomb count, in state of charge. Positive means the OCV read higher. Holds until the next reference rather than being wiped by one taken moments later.", "{=f32}", counter.drift());
-                #[cfg(not(feature = "hil"))]
-                let secs_since_seed = counter.secs_since_seed(Instant::now());
-                #[cfg(feature = "hil")]
-                let secs_since_seed = crate::hil::sim_time::now().and_then(|now| counter.secs_since_seed(now));
-                defmt_monitor::monitor!(
-                    "Soc/Measurement/SecsSinceSeed",
-                    desc = "Seconds since the count last referenced itself off an OCV, on the clock SEED_MIN_INTERVAL is judged against. Sits between 0 and SEED_MIN_INTERVAL while the pack rests, and climbs without bound once it does not. NaN until the first reference, and on a rig whose model has not answered.",
-                    "{=f32}",
-                    secs_since_seed.unwrap_or(f32::NAN)
-                );
-            }
+        #[cfg(defmt_monitor)]
+        {
+            defmt_monitor::monitor!("Soc/Measurement/StateOfCharge", desc = "State of charge 0..1. NaN until an open-circuit voltage has seeded the count -- the estimate does not exist yet, rather than being zero.", "{=f32}", counter.state_of_charge().unwrap_or(f32::NAN));
+            defmt_monitor::monitor!("Soc/Measurement/CC", desc = "The datasheet's CC: net charge moved since boot, in microcoulombs. Positive is discharge. Never reset -- not by a chip restart, not by a reseed.", "{=i64}", counter.cc_microcoulombs());
+            defmt_monitor::monitor!("Soc/Measurement/Drift", desc = "Gap the last accepted OCV found against the coulomb count, in state of charge. Positive means the OCV read higher. Holds until the next reference rather than being wiped by one taken moments later.", "{=f32}", counter.drift());
+            #[cfg(not(feature = "hil"))]
+            let secs_since_seed = counter.secs_since_seed(Instant::now());
+            #[cfg(feature = "hil")]
+            let secs_since_seed = crate::hil::sim_time::now().and_then(|now| counter.secs_since_seed(now));
+            defmt_monitor::monitor!(
+                "Soc/Measurement/SecsSinceSeed",
+                desc = "Seconds since the count last referenced itself off an OCV. Near zero while the pack rests, since every fresh snapshot re-references it; climbs for as long as the pack stays loaded, which is how stale the anchor the SOC rests on has become. NaN until the first reference, and on a rig whose model has not answered.",
+                "{=f32}",
+                secs_since_seed.unwrap_or(f32::NAN)
+            );
         }
     }
 }
-
-pub use task::soc_task;

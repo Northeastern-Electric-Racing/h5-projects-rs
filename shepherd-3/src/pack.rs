@@ -535,7 +535,7 @@ pub mod analyzer {
             analyzer.pack_current = crate::validated::pack_current();
             // u_TODO - switch to use 2950 sense for 27A.
             analyzer.ts_voltage = crate::validated::ts_voltage();
-            analyzer.soc = soc_data.and_then(|soc| soc.data.state_of_charge);
+            analyzer.soc = soc_data.and_then(|soc| soc.get().estimate).map(|estimate| estimate.soc);
 
             // This section mirrors the C code so we can check everything came over correctly.
             analyzer.sanitize_temps(&cell_temps, &die_temps);
@@ -625,19 +625,14 @@ pub mod analyzer {
 
             // Both signals are scaled 16-bit ints on the wire, so "no estimate" cannot be sent as NaN the way the monitors do.
             let pack_soc = analyzer.soc.map_or(0.0_f32, |soc| soc.get::<ratio>());
-            let pack_soc_drift = soc_data.map_or(0.0_f32, |soc| soc.data.drift);
+            let pack_soc_drift = soc_data.and_then(|soc| soc.get().estimate).map_or(0.0_f32, |estimate| estimate.drift);
             can::send(PackSocStatus { pack_soc, pack_soc_drift }.as_frame()).await;
 
             #[cfg(defmt_monitor)]
             '_defmt_monitor: {
                 defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/pack_soc", desc = "Pack state of charge, 0.0 to 1.0. NaN until an open-circuit voltage has seeded the count, so a gap in the trace means no estimate rather than an empty pack.", "{=f32}", analyzer.soc.map_or(f32::NAN, |soc| soc.get::<ratio>()));
-                defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/pack_soc_drift", desc = "Gap the last OCV seed found against the coulomb count, in state of charge. Positive means the OCV read higher. NaN until the estimator has published.", "{=f32}", soc_data.map_or(f32::NAN, |soc| soc.data.drift));
-                defmt_monitor::monitor!(
-                    "AnalyzerDebug/PackSocStatus/soc_age_ms",
-                    desc = "Age of the SoC estimate when the analyzer read it, in ms. Should sit near the estimator's publish period; a climbing value means it has stopped publishing and pack_soc is frozen rather than current. NaN until it publishes once.",
-                    "{=f32}",
-                    soc_data.map_or(f32::NAN, |soc| soc.last_updated.elapsed().as_millis() as f32)
-                );
+                defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/pack_soc_drift", desc = "Gap the last OCV seed found against the coulomb count, in state of charge. Positive means the OCV read higher. NaN until an OCV has seeded the count, so a gap means there is no reference to be off by.", "{=f32}", soc_data.and_then(|soc| soc.get().estimate).map_or(f32::NAN, |estimate| estimate.drift));
+                defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/soc_age_ms", desc = "Age of the SoC estimate when the analyzer read it, in ms. Should sit near the estimator's publish period; a climbing value means it has stopped publishing and pack_soc is frozen rather than current. NaN until it publishes once.", "{=f32}", soc_data.map_or(f32::NAN, |soc| soc.age().as_millis() as f32));
             }
 
             can::send(
@@ -714,7 +709,7 @@ pub mod analyzer {
 
                 // The 2950's own readings, for cross-checking the reported ones against the plate.
                 defmt_monitor::monitor!("AnalyzerDebug/Plate/ts_voltage", desc = "TS voltage off the 2950's own divider behind GPO2, in volts. NaN until the voltages group has been read.", "{=f32}", crate::hv_plate::ts_voltage().map_or(f32::NAN, |ts| ts.get().get::<volt>()));
-                defmt_monitor::monitor!("AnalyzerDebug/Plate/shunt_current", desc = "Pack current off the 2950's shunt, in amps, discharge-positive. NaN until the estimator has published.", "{=f32}", crate::soc::soc_data().and_then(|soc| soc.data.shunt_current).map_or(f32::NAN, |current| current.as_amps()));
+                defmt_monitor::monitor!("AnalyzerDebug/Plate/shunt_current", desc = "Pack current off the 2950's shunt, in amps, discharge-positive. NaN until the estimator has published.", "{=f32}", crate::soc::soc_data().map_or(f32::NAN, |soc| soc.get().shunt_current.as_amps()));
             }
 
             #[cfg(defmt_monitor)]
