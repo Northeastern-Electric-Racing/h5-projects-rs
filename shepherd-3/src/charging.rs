@@ -31,6 +31,8 @@ use crate::segments::IndexByChip;
 use crate::segments::IndexByCell;
 
 mod state {
+    use strum::EnumCount;
+    use crate::segments::CellId;
     use super::*;
 
     // How long a `LongChargeUp` session should last before expiring.
@@ -200,15 +202,12 @@ mod state {
         kind: BalancingKind,
     }
 
-    #[allow(dead_code)]
     impl Balance {
         /// Helper to choose what cells to balance. On each chip, a cell is picked if it is one of the `MAX_BALANCE_CELLS_PER_CHIP` highest
         /// cells by OCV, and its OCV is more than `BALANCE_STOP_DELTA_V` above the lowest OCV of all cells in the pack.
         ///
         /// If at least one cell was chosen, this returns `Some(..)`. If no cells qualify for being picked, then this will return `None`.
         fn select_cells_to_balance() -> Option<IndexByChip<IndexByCell<bool>>> {
-            use core::cmp::Ordering;
-
             if get_pwm_duty_cycle() == PwmDutyCycleConfig::Disabled {
                 return None;
             }
@@ -216,28 +215,27 @@ mod state {
             /// Max cells per chip to balance simultaneously (need this due to thermal limit).
             const MAX_BALANCE_CELLS_PER_CHIP: usize = 7;
 
-            let (ocv, min_ocv) = analyzer::analyzer().try_partial_get(|h| (h.data.open_cell_voltage, h.data.min_ocv.value()))?;
+            let (ocv, min_ocv, max_ocv) = analyzer::analyzer().try_partial_get(|h| (h.data.open_cell_voltage, h.data.min_ocv.value(), h.data.max_ocv.value()))?;
 
-            let mut any_picked = false;
-            let picked = IndexByChip::from_fn(|chip| {
+            // No cell is far enough above the minimum, so nothing can be picked.
+            if max_ocv - min_ocv <= BALANCE_STOP_DELTA_V {
+                return None;
+            }
+
+            Some(IndexByChip::from_fn(|chip| {
                 let cells = &ocv[chip];
-                IndexByCell::from_fn(|cell| {
-                    let rank = cells
-                        .iter()
-                        .filter(|&(other, v)| match v.as_volts().total_cmp(&cells[cell].as_volts()) {
-                            Ordering::Greater => true,
-                            Ordering::Equal => other.as_u8() < cell.as_u8(),
-                            Ordering::Less => false,
-                        })
-                        .count();
 
-                    let pick = rank < MAX_BALANCE_CELLS_PER_CHIP && (cells[cell] - min_ocv) > BALANCE_STOP_DELTA_V;
-                    any_picked |= pick;
-                    pick
-                })
-            });
+                // Take the max number of CellId's that are the lowest voltage
+                const { assert!(MAX_BALANCE_CELLS_PER_CHIP < CellId::COUNT) };
+                let mut ranked = IndexByCell::from_fn(|id| id).into_array();
+                let (candidates, ..) = ranked.select_nth_unstable_by(MAX_BALANCE_CELLS_PER_CHIP, |&a, &b| cells[b].as_volts().total_cmp(&cells[a].as_volts()).then(a.as_u8().cmp(&b.as_u8())));
 
-            any_picked.then_some(picked)
+                let mut to_balance = IndexByCell::from_value(false);
+                for &mut candidate in candidates {
+                    to_balance[candidate] = cells[candidate] - min_ocv > BALANCE_STOP_DELTA_V;
+                }
+                to_balance
+            }))
         }
 
         /// Creates a new `Balance` (in the active state, since that is what we start in). Current is not allowed to be drawn. If no cells are able to balance, this returns `None`.
@@ -256,40 +254,27 @@ mod state {
                 cells_to_balance: Self::select_cells_to_balance()?,
             })
         }
+
         /// Transition to "cooldown" state.
         pub(super) fn to_cooldown(&mut self) {
             self.deadline = BalancingDeadline::cooldown()
         }
         /// Turns a `Balance` into a `NoCurrent` `Balance`. This will be a no-op if this `Balance` is already `NoCurrent`. This does not change anything else about the `Balance`.
-        pub(super) fn to_nocurrent(&mut self) {
+        pub(super) const fn to_nocurrent(&mut self) {
             self.kind = BalancingKind::NoCurrent
         }
-        /// Turns a `Balance` into a `Current` `Balance`. This will be a no-op if this `Balance` is already `Current`. This does not change anything else about the `Balance`.
-        pub(super) fn to_drawcurrent(&mut self) {
-            self.kind = BalancingKind::Current(BALANCING_ACTIVE_CURRENT)
-        }
-        /// Returns how much current we should draw for this `Balance`. This will return `None` if this `Balance` is `NoCurrent`.
-        pub(super) fn current_draw(&self) -> Option<Current> {
-            match self.kind {
-                BalancingKind::Current(curr) => Some(curr),
-                BalancingKind::NoCurrent => None,
-            }
-        }
+
         /// Indicates if this `Balancing` has kind `Current` or not.
-        pub(super) fn is_drawcurrent(&self) -> bool {
+        pub(super) const fn is_drawcurrent(&self) -> bool {
             matches!(self.kind, BalancingKind::Current(..))
         }
-        /// Indicates if this `Balancing` has kind `NoCurrent` or not.
-        pub(super) fn is_nocurrent(&self) -> bool {
-            matches!(self.kind, BalancingKind::NoCurrent)
-        }
         /// If `deadline` is currently `BalancingDeadline::Active()` (meaning we are actively balancing, rather than just being in the cooldown stage).
-        pub(super) fn is_active(&self) -> bool {
+        pub(super) const fn is_active(&self) -> bool {
             matches!(self.deadline, BalancingDeadline::Active(..))
         }
 
         /// Returns the cells to balance.
-        pub fn cells_to_balance(&self) -> IndexByChip<IndexByCell<bool>> {
+        pub const fn cells_to_balance(&self) -> IndexByChip<IndexByCell<bool>> {
             self.cells_to_balance
         }
     }
@@ -429,42 +414,21 @@ mod state {
         ///
         /// If no cells are able to balance right now, this returns `None`.
         fn appropriate_balancing_phase(&self) -> Option<ChargeStage> {
-            if self.max_voltage >= MAX_CHARGE_VOLT {
-                Some(ChargeStage::Balance(match Balance::new_nocurrent() {
-                    Some(s) => s,
-                    None => {
-                        return None;
-                    },
-                }))
-            } else {
-                Some(ChargeStage::Balance(match Balance::new_drawcurrent() {
-                    Some(s) => s,
-                    None => {
-                        return None;
-                    },
-                }))
-            }
+            Self::balancing_phase_for(self.max_voltage)
         }
 
         /// Returns the appropriate `Balance` phase based on inputs, using `max_ocv` for the comparison.
         ///
         /// If no cells are able to balance right now, this returns `None`.
         fn appropriate_balancing_phase_ocv(&self) -> Option<ChargeStage> {
-            if self.max_ocv >= MAX_CHARGE_VOLT {
-                Some(ChargeStage::Balance(match Balance::new_nocurrent() {
-                    Some(s) => s,
-                    None => {
-                        return None;
-                    },
-                }))
-            } else {
-                Some(ChargeStage::Balance(match Balance::new_drawcurrent() {
-                    Some(s) => s,
-                    None => {
-                        return None;
-                    },
-                }))
-            }
+            Self::balancing_phase_for(self.max_ocv)
+        }
+
+        /// Returns the appropriate `Balance` phase based on inputs, using `voltage` for the comparison.
+        ///
+        /// If no cells are able to balance right now, this returns `None`.
+        fn balancing_phase_for(voltage: Voltage) -> Option<ChargeStage> {
+            Some(ChargeStage::Balance(if voltage >= MAX_CHARGE_VOLT { Balance::new_nocurrent()? } else { Balance::new_drawcurrent()? }))
         }
     }
 
@@ -482,27 +446,34 @@ mod state {
         fn tick(self, inputs: Inputs) -> Self {
             match self {
                 Self::LongChargeUp(h) => {
-                    if inputs.exceeded_fault_voltages()                                                                                                                { Self::Fault }
-                    else if inputs.max_voltage >= MAX_CHARGE_VOLT                                                                                                      { Self::ShortChargeUp(ShortChargeUp::new()) }
-                    else if inputs.should_we_start_balancing() && inputs.is_balancing_allowed() && let Some(stage) = inputs.appropriate_balancing_phase() { stage /* Self::BalanceAndChargeUp or Self::BalanceOnly */ }
-                    else if h.deadline.past()                                                                                                                          { Self::Settle(Settle::new()) }
-                    else                                                                                                                                               { self }
+                    if inputs.exceeded_fault_voltages()                           { Self::Fault }
+                    else if inputs.max_voltage >= MAX_CHARGE_VOLT                 { Self::ShortChargeUp(ShortChargeUp::new()) }
+                    else if inputs.should_we_start_balancing()
+                        && inputs.is_balancing_allowed()
+                        && let Some(stage) = inputs.appropriate_balancing_phase() { stage /* Self::BalanceAndChargeUp or Self::BalanceOnly */ }
+                    else if h.deadline.past()                                     { Self::Settle(Settle::new()) }
+                    else                                                          { self }
 
                 },
 
                 Self::ShortChargeUp(mut h) => {
-                    if inputs.exceeded_fault_voltages()                                                                                                                { Self::Fault }
-                    else if (inputs.max_voltage >= MAX_CHARGE_VOLT) && (h.current <= SHORT_CHARGE_CURRENT_STEP) && h.deadline.past()                                   { Self::Settle(Settle::new_after_short_charge_up(h)) }
-                    else if inputs.should_we_start_balancing() && inputs.is_balancing_allowed() && let Some(stage) = inputs.appropriate_balancing_phase() { stage /* Self::BalanceAndChargeUp or Self::BalanceOnly */ }
-                    else if (inputs.max_voltage >= MAX_CHARGE_VOLT) && h.deadline.past()                                                                               { h.reschedule_with_step_down(); Self::ShortChargeUp(h) }
-                    else                                                                                                                                               { self }
+                    if inputs.exceeded_fault_voltages()                           { Self::Fault }
+                    else if (inputs.max_voltage >= MAX_CHARGE_VOLT)
+                        && (h.current <= SHORT_CHARGE_CURRENT_STEP)
+                        && h.deadline.past()                                      { Self::Settle(Settle::new_after_short_charge_up(h)) }
+                    else if inputs.should_we_start_balancing()
+                        && inputs.is_balancing_allowed()
+                        && let Some(stage) = inputs.appropriate_balancing_phase() { stage /* Self::BalanceAndChargeUp or Self::BalanceOnly */ }
+                    else if (inputs.max_voltage >= MAX_CHARGE_VOLT)
+                        && h.deadline.past()                                      { h.reschedule_with_step_down(); Self::ShortChargeUp(h) }
+                    else                                                          { self }
                 },
 
                 Self::Balance(mut h) => {
                     if inputs.exceeded_fault_voltages()                                 { Self::Fault }
                     else if h.is_drawcurrent() && inputs.max_voltage >= MAX_CHARGE_VOLT { h.to_nocurrent(); Self::Balance(h) }
-                    else if h.deadline.is_active_and(|d| { d.past() })        { h.to_cooldown(); Self::Balance(h) }
-                    else if h.deadline.is_cooldown_and(|d| { d.past() })      { Self::Settle(Settle::new_from_balancing()) }
+                    else if h.deadline.is_active_and(|d| { d.past() })                  { h.to_cooldown(); Self::Balance(h) }
+                    else if h.deadline.is_cooldown_and(|d| { d.past() })                { Self::Settle(Settle::new_from_balancing()) }
                     else if (!get_pwm_duty_cycle().is_balancing()) && h.is_active()     { h.to_cooldown(); Self::Balance(h) }
                     else                                                                { self }
                 },
@@ -510,13 +481,15 @@ mod state {
                 Self::Settle(h) => {
                     let wants_balancing = if h.were_balancing { !inputs.should_we_stop_balancing() } else { inputs.should_we_start_balancing() };
 
-                    if inputs.exceeded_fault_voltages()                                                                                                { Self::Fault }
+                    if inputs.exceeded_fault_voltages() { Self::Fault }
                     else if h.deadline.past() {
-                        if inputs.is_balancing_allowed() && wants_balancing && let Some(stage) = inputs.appropriate_balancing_phase_ocv() { stage /* Self::BalanceAndChargeUp or Self::BalanceOnly */ }
-                        else if inputs.max_ocv >= MAX_CHARGE_VOLT || h.charger_saturated                                                               { Self::Done }
-                        else                                                                                                                           { Self::from_charge_restore_cache(inputs.charge_restore_cache) /* Self::LongChargeUp or Self::ShortChargeUp */ }
+                        if inputs.is_balancing_allowed()
+                            && wants_balancing
+                            && let Some(stage) = inputs.appropriate_balancing_phase_ocv() { stage /* Self::BalanceAndChargeUp or Self::BalanceOnly */ }
+                        else if inputs.max_ocv >= MAX_CHARGE_VOLT || h.charger_saturated  { Self::Done }
+                        else                                                              { Self::from_charge_restore_cache(inputs.charge_restore_cache) /* Self::LongChargeUp or Self::ShortChargeUp */ }
                     }
-                    else                                                                                                                               { self }
+                    else { self }
                 },
 
                 Self::Done => self,
