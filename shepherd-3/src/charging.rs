@@ -115,8 +115,19 @@ mod state {
             *self = match stage {
                 ChargeStage::LongChargeUp(_) => Self::LongChargeUp,
                 ChargeStage::ShortChargeUp(h) => Self::ShortChargeUp(h.current),
+
+                // This block is kind of a mess, but basically:
+                // Most of the time when we are actively in balancing, we should not touch this ChargeRestoreCache at
+                // all. It should just be frozen with whatever actual charge stage we were in before we entered balancing. That is why we use `*self` everywhere.
+                // HOWEVER, there is a special case for when we are in BalancingKind::NoCurrent and our last chargestage (from before we entered balancing) was
+                // LongChargeUp. If that has happened, it means we have hit the maximum voltage while in the balancing process (not in an actual charge stage).
+                // In that case, we should NOT return to LongChargeUp. We should set things up so that when we leave balancing, we go into ShortChargeUp, since
+                // we already know the maximum has been hit.
                 ChargeStage::Balance(h) => match h.kind {
-                    BalancingKind::NoCurrent => Self::ShortChargeUp(BALANCING_ACTIVE_CURRENT),
+                    BalancingKind::NoCurrent => match *self {
+                        Self::LongChargeUp => Self::ShortChargeUp(SHORT_CHARGE_START_CURRENT),
+                        Self::ShortChargeUp(_) => *self,
+                    }
                     BalancingKind::Current(_) => *self,
                 },
                 _ => *self,
