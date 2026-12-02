@@ -10,14 +10,42 @@ use embassy_time::{Delay, Timer};
 use embedded_hal_bus::spi::ExclusiveDevice;
 
 /// SPI2 plus the AS3935’s chip select pin
-// type alias for spi device
 pub type As3935Spi = ExclusiveDevice<Spi<'static, Async, Master>, Output<'static>, Delay>;
 
 #[embassy_executor::task]
 pub async fn lightning_sensor_task(spi: As3935Spi, mut irq: ExtiInput<'static, Async>) {
     let mut sensor = As3935::new(spi);
+    init(&mut sensor).await;
 
-    // setup loop
+    // main loop
+    loop {
+        irq.wait_for_high().await;
+        Timer::after_millis(2).await;
+
+        match sensor.interrupt().await {
+            Ok(Interrupt::Lightning) => {
+                let distance = sensor.distance().await;
+                let energy = sensor.energy().await;
+                match (distance, energy) {
+                    (Ok(d), Ok(e)) => {
+                        defmt::info!("AS3935: lightning, distance {} energy {}", d, e)
+                    }
+                    _ => defmt::warn!("AS3935: lightning distance or energy failed!"),
+                }
+            }
+            Ok(Interrupt::Disturber) => defmt::info!("AS3935: disturber detected."),
+            Ok(Interrupt::NoiseTooHigh) => defmt::warn!("AS3935: noise too high"),
+            Ok(Interrupt::None) => {}
+            Err(e) => {
+                defmt::warn!("As3935 interrupt read failed: {} ", defmt::Debug2Format(&e));
+                Timer::after_millis(100).await;
+            }
+        }
+    }
+}
+
+async fn init(sensor: &mut As3935<As3935Spi>) {
+    // setup/init loop
     loop {
         let result = async {
             sensor.preset_default().await?;
@@ -45,30 +73,4 @@ pub async fn lightning_sensor_task(spi: As3935Spi, mut irq: ExtiInput<'static, A
     }
 
     defmt::info!("As3935 connected!");
-
-    // main loop
-    loop {
-        irq.wait_for_high().await;
-        Timer::after_millis(2).await;
-
-        match sensor.interrupt().await {
-            Ok(Interrupt::Lightning) => {
-                let distance = sensor.distance().await;
-                let energy = sensor.energy().await;
-                match (distance, energy) {
-                    (Ok(d), Ok(e)) => {
-                        defmt::info!("AS3935: lightning, distance {} energy {}", d, e)
-                    }
-                    _ => defmt::warn!("AS3935: lightning distance or energy failed!"),
-                }
-            }
-            Ok(Interrupt::Disturber) => defmt::info!("AS3935: disturber detected."),
-            Ok(Interrupt::NoiseTooHigh) => defmt::warn!("AS3935: noise too high"),
-            Ok(Interrupt::None) => {}
-            Err(e) => {
-                defmt::warn!("As3935 interrupt read failed: {} ", defmt::Debug2Format(&e));
-                Timer::after_millis(100).await;
-            }
-        }
-    }
 }
