@@ -6,20 +6,24 @@ use embassy_stm32::gpio::Output;
 use embassy_stm32::mode::Async;
 use embassy_stm32::spi::Spi;
 use embassy_stm32::spi::mode::Master;
-use embassy_time::{Delay, Timer};
+use embassy_time::{Delay, Duration, Ticker, Timer};
 use embedded_hal_bus::spi::ExclusiveDevice;
 
 /// SPI2 plus the AS3935’s chip select pin
 pub type As3935Spi = ExclusiveDevice<Spi<'static, Async, Master>, Output<'static>, Delay>;
 
 #[embassy_executor::task]
-pub async fn lightning_sensor_task(spi: As3935Spi, mut irq: ExtiInput<'static, Async>) {
+pub async fn lightning_sensor_task(spi: As3935Spi, irq: ExtiInput<'static, Async>) {
     let mut sensor = As3935::new(spi);
     init(&mut sensor).await;
+    let mut ticker = Ticker::every(Duration::from_millis(100));
 
     // main loop
     loop {
-        irq.wait_for_high().await;
+        ticker.next().await;
+        if irq.is_low() {
+            continue;
+        }
         Timer::after_millis(2).await;
 
         match sensor.interrupt().await {
@@ -38,14 +42,13 @@ pub async fn lightning_sensor_task(spi: As3935Spi, mut irq: ExtiInput<'static, A
             Ok(Interrupt::None) => {}
             Err(e) => {
                 defmt::warn!("As3935 interrupt read failed: {} ", defmt::Debug2Format(&e));
-                Timer::after_millis(100).await;
             }
         }
     }
 }
 
 async fn init(sensor: &mut As3935<As3935Spi>) {
-    // setup/init loop
+    // init loop
     loop {
         let result = async {
             sensor.preset_default().await?;
