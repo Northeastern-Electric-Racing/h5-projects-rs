@@ -1,4 +1,4 @@
-//! The plate's defmt dump: a console block plus the `HvPlate/*` monitors.
+//! The plate's defmt dump: a `debug`-level block plus the `HvPlate/*` monitors.
 
 use super::cache;
 use super::core::task::signal;
@@ -31,20 +31,20 @@ pub async fn hv_plate_debug() {
         #[cfg_attr(not(defmt_monitor), allow(unused_variables))]
         let status = status_ready.get().nice();
 
-        '_println: {
-            defmt::println!("HV Plate Data:");
-            defmt::println!("TS Voltage: {=f32} V", voltages.ts_voltage.get::<volt>());
-            defmt::println!("BATT Voltage: {=f32} V", current_voltage.batt_voltage.get::<volt>());
-            defmt::println!("Shunt Temp: {=f32} C", voltages.shunt_temperature.get::<degree_celsius>());
-            defmt::println!("Pack Current: {=f32} A", current_voltage.pack_current.get::<ampere>());
-            defmt::println!("VREG: {=f32} V", aux.vreg.get::<volt>());
-            defmt::println!("VREF1P25: {=f32} V", aux.vref1p25.get::<volt>());
-            defmt::println!("EPAD: {=f32} V", aux.epad.get::<volt>());
-            defmt::println!("VDIG: {=f32} V", aux.vdig.get::<volt>());
-            defmt::println!("VDD: {=f32} V", aux.vdd.get::<volt>());
-            defmt::println!("VDIV: {=f32} V", aux.vdiv.get::<volt>());
-            defmt::println!("Primary Internal Temperature: {=f32} C", aux.die_temperature.get::<degree_celsius>());
-            defmt::println!("Secondary Internal Temperature: {=f32} C", aux.secondary_temperature.get::<degree_celsius>());
+        '_debug_log: {
+            defmt::debug!("HV Plate Data:");
+            defmt::debug!("TS Voltage: {=f32} V", voltages.ts_voltage.get::<volt>());
+            defmt::debug!("BATT Voltage: {=f32} V", current_voltage.batt_voltage.get::<volt>());
+            defmt::debug!("Shunt Temp: {=f32} C", voltages.shunt_temperature.get::<degree_celsius>());
+            defmt::debug!("Pack Current: {=f32} A", current_voltage.pack_current.get::<ampere>());
+            defmt::debug!("VREG: {=f32} V", aux.vreg.get::<volt>());
+            defmt::debug!("VREF1P25: {=f32} V", aux.vref1p25.get::<volt>());
+            defmt::debug!("EPAD: {=f32} V", aux.epad.get::<volt>());
+            defmt::debug!("VDIG: {=f32} V", aux.vdig.get::<volt>());
+            defmt::debug!("VDD: {=f32} V", aux.vdd.get::<volt>());
+            defmt::debug!("VDIV: {=f32} V", aux.vdiv.get::<volt>());
+            defmt::debug!("Primary Internal Temperature: {=f32} C", aux.die_temperature.get::<degree_celsius>());
+            defmt::debug!("Secondary Internal Temperature: {=f32} C", aux.secondary_temperature.get::<degree_celsius>());
         }
 
         #[cfg(defmt_monitor)]
