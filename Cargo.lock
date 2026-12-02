@@ -1221,6 +1221,7 @@ dependencies = [
  "embedded-hal-bus",
  "heapless 0.9.4",
  "panic-probe",
+ "uom",
 ]
 
 [[package]]
