@@ -287,10 +287,21 @@ dependencies = [
 [[package]]
 name = "cangen"
 version = "0.1.0"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=bump-odyssey-defs#3a98b72f0b5737034f9502faabdd4f31b0b8899a"
+dependencies = [
+ "bitfield-struct 0.13.0",
+ "cangen-macro 0.1.0 (git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=bump-odyssey-defs)",
+ "defmt 1.2.0",
+ "embedded-can",
+]
+
+[[package]]
+name = "cangen"
+version = "0.1.0"
 source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
 dependencies = [
  "bitfield-struct 0.13.0",
- "cangen-macro",
+ "cangen-macro 0.1.0 (git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop)",
  "defmt 1.2.0",
  "embedded-can",
 ]
@@ -298,9 +309,22 @@ dependencies = [
 [[package]]
 name = "cangen-macro"
 version = "0.1.0"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=bump-odyssey-defs#3a98b72f0b5737034f9502faabdd4f31b0b8899a"
+dependencies = [
+ "definition-rs 0.1.0 (git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=bump-odyssey-defs)",
+ "heck",
+ "proc-macro2",
+ "quote",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "cangen-macro"
+version = "0.1.0"
 source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
 dependencies = [
- "definition-rs",
+ "definition-rs 0.1.0 (git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop)",
  "heck",
  "proc-macro2",
  "quote",
@@ -314,7 +338,7 @@ version = "0.1.0"
 dependencies = [
  "boot-control",
  "can-handler",
- "cangen",
+ "cangen 0.1.0 (git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=bump-odyssey-defs)",
  "cortex-m",
  "cortex-m-rt",
  "defmt 1.2.0",
@@ -454,6 +478,17 @@ checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
 dependencies = [
  "generic-array",
  "typenum",
+]
+
+[[package]]
+name = "definition-rs"
+version = "0.1.0"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=bump-odyssey-defs#3a98b72f0b5737034f9502faabdd4f31b0b8899a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "schemars",
+ "serde",
 ]
 
 [[package]]
@@ -1189,7 +1224,7 @@ dependencies = [
  "as3935-ner",
  "boot-control",
  "can-handler",
- "cangen",
+ "cangen 0.1.0 (git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop)",
  "cortex-m",
  "cortex-m-rt",
  "defmt 1.2.0",
@@ -1438,7 +1473,7 @@ version = "0.1.0"
 dependencies = [
  "boot-control",
  "can-handler",
- "cangen",
+ "cangen 0.1.0 (git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop)",
  "cortex-m",
  "cortex-m-rt",
  "defmt 1.2.0",
@@ -1930,7 +1965,7 @@ dependencies = [
  "atomic_enum",
  "boot-control",
  "can-handler",
- "cangen",
+ "cangen 0.1.0 (git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop)",
  "cortex-m",
  "cortex-m-rt",
  "defmt 1.2.0",

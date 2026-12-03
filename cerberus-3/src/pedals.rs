@@ -1,7 +1,7 @@
-//! Handles the pedal sensors and drive locks.
-//! Also contains the drive mode dispatcher that
-//! determines how to handle the torque and regen
-//! values based on the current drive mode.
+//! `pedals_task` samples the APPS and brake sensors every 10 ms. It applies drive
+//! locks (sensor faults, BSPD prefault, precharge) and, when unlocked, sends torque
+//! or regen to the DTI based on the current `FuncState`. It also owns the torque
+//! limit, regen limit and launch control settings.
 
 use crate::bms;
 use crate::can;
@@ -26,7 +26,7 @@ use uom::si::ratio::{percent, ratio};
 // ---------------------------------------------------------------------------
 
 fn get_traction_control() -> f32 {
-    0.0
+    1.0
 }
 
 fn tc_process() {}
@@ -558,7 +558,7 @@ mod drive_modes {
                     self.linear_accel_to_torque(accel);
                 }
             } else if vel > Velocity::new::<kilometer_per_hour>(5.0) && accel <= REGEN_THRESHOLD {
-                self.accel_pedal_regen_braking(accel, get_regen_limit(FuncState::Performance));
+                self.accel_pedal_regen_braking(accel, get_regen_limit());
             } else {
                 dti::set_torque(Torque::ZERO);
             }
@@ -568,7 +568,7 @@ mod drive_modes {
             if accel > ACCELERATION_THRESHOLD {
                 self.accel_pedal_regen_torque(accel);
             } else if vel > Velocity::new::<kilometer_per_hour>(5.0) && accel <= REGEN_THRESHOLD {
-                self.accel_pedal_regen_braking(accel, get_regen_limit(FuncState::Efficiency));
+                self.accel_pedal_regen_braking(accel, get_regen_limit());
             } else {
                 dti::set_torque(Torque::ZERO);
             }
@@ -582,7 +582,7 @@ mod drive_modes {
         ) {
             match func_state {
                 FuncState::Ready => dti::set_torque(Torque::ZERO),
-                FuncState::Pit => dti::set_torque(self.derate_torque(vel, accel)),
+                FuncState::Pit => dti::set_torque(self.derate_torque(vel.abs(), accel)),
                 FuncState::Reverse => dti::set_torque(-self.derate_torque(vel.abs(), accel)),
                 FuncState::Performance => self.handle_performance(vel, accel),
                 FuncState::Efficiency => self.handle_endurance(vel, accel),
@@ -648,12 +648,12 @@ pub fn toggle_launch_control() {
     );
 }
 
-pub fn get_regen_limit(func_state: FuncState) -> ElectricCurrent {
-    if func_state == FuncState::Performance {
+pub fn get_regen_limit() -> ElectricCurrent {
+    if statemachine::get_func_state() == FuncState::Performance {
         return ElectricCurrent::new::<ampere>(
             drive_modes::REGEN_LIMIT_CURRENT_PERFORMANCE.load(Ordering::Relaxed) as f32,
         );
-    } else if func_state == FuncState::Efficiency {
+    } else if statemachine::get_func_state() == FuncState::Efficiency {
         return ElectricCurrent::new::<ampere>(
             drive_modes::REGEN_LIMIT_CURRENT_ENDURANCE.load(Ordering::Relaxed) as f32,
         );
@@ -661,7 +661,7 @@ pub fn get_regen_limit(func_state: FuncState) -> ElectricCurrent {
     ElectricCurrent::ZERO
 }
 
-pub fn set_regen_limit(func_state: FuncState, limit: ElectricCurrent) {
+pub fn set_regen_limit(limit: ElectricCurrent) {
     let mut limit_clamped = limit;
     if limit > constants::MAX_REGEN {
         limit_clamped = constants::MAX_REGEN;
@@ -669,27 +669,21 @@ pub fn set_regen_limit(func_state: FuncState, limit: ElectricCurrent) {
         limit_clamped = ElectricCurrent::ZERO;
     }
 
-    if func_state == FuncState::Performance {
+    if statemachine::get_func_state() == FuncState::Performance {
         drive_modes::REGEN_LIMIT_CURRENT_PERFORMANCE
             .store(limit_clamped.get::<ampere>() as u16, Ordering::Relaxed)
-    } else if func_state == FuncState::Efficiency {
+    } else if statemachine::get_func_state() == FuncState::Efficiency {
         drive_modes::REGEN_LIMIT_CURRENT_ENDURANCE
             .store(limit_clamped.get::<ampere>() as u16, Ordering::Relaxed)
     }
 }
 
-pub fn increase_regen_limit(func_state: FuncState) {
-    set_regen_limit(
-        func_state,
-        get_regen_limit(func_state) + constants::REGEN_STEP_SIZE,
-    );
+pub fn increase_regen_limit() {
+    set_regen_limit(get_regen_limit() + constants::REGEN_STEP_SIZE);
 }
 
-pub fn decrease_regen_limit(func_state: FuncState) {
-    set_regen_limit(
-        func_state,
-        get_regen_limit(func_state) - constants::REGEN_STEP_SIZE,
-    );
+pub fn decrease_regen_limit() {
+    set_regen_limit(get_regen_limit() - constants::REGEN_STEP_SIZE);
 }
 
 #[embassy_executor::task]
@@ -756,7 +750,7 @@ pub async fn pedals_task(r: analog::AdcPedalsResources) -> ! {
         drive_lock.calculate_bspd_fault(
             pedal_data.accel_r,
             pedal_data.brake_r,
-            ElectricCurrent::ZERO,
+            dti::get_dc_current(),
         );
 
         if !bms::get_precharge_state() {

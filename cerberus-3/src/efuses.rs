@@ -1,8 +1,7 @@
-//! Handles all functions related to efuses. <br>
-//! Auto efuses use function pointers and evaluates conditions every loop.
-//! The status of an efuse can be polled by calling is_enabled, or is_faulted.
-//! The efuse condition can also be updated using update_control_state
-//! via Efuses::send_command (by CAN through cansend or Argos).
+//! Each eFuse is On, Off or Auto. Auto eFuses switch on predicates evaluated every
+//! 100 ms, such as cooling temperatures. Change a mode with
+//! `efuses::send_command(id, state)`, which CAN does for the `<Name>EfuseState`
+//! messages. `efuse_task` sends each eFuse's state and current over CAN.
 
 use cangen::ToCanFrame;
 use defmt::debug;
@@ -207,8 +206,6 @@ const EN_SPEED: Speed = Speed::Low;
 const COOLING_ON_TEMP: f32 = 45.0;
 const COOLING_OFF_TEMP: f32 = 40.0;
 const PUMP_SWITCH_INTERVAL: Duration = Duration::from_secs(5);
-const MOTOR_TEMP_SENSOR_MAX: f32 = 125.0;
-const MOTOR_TEMP_SENSOR_FAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Efuse {
     pub fn new(
