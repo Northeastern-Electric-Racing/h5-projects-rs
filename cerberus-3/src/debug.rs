@@ -1,4 +1,5 @@
-//! Handles the debug LEDs and user button.
+//! Drives the debug LEDs and the onboard user button, plus an optional executor
+//! latency canary (`latency` feature).
 
 use defmt::{info, warn};
 use embassy_futures::select::{Either, select};
@@ -7,7 +8,7 @@ use embassy_stm32::{Peri, bind_interrupts, exti::ExtiInput};
 use embassy_stm32::{interrupt, peripherals};
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::Timer;
+use embassy_time::{Duration, Instant, Timer};
 
 bind_interrupts!(
     struct Irqs {
@@ -78,6 +79,44 @@ pub async fn debug_task(resources: DebugResources) {
                 user_button_pressed();
                 Timer::after_millis(50).await; // debounce
             }
+        }
+    }
+}
+
+#[embassy_executor::task]
+pub async fn latency_canary_task() {
+    const PERIOD: Duration = Duration::from_millis(1);
+    const REPORT: Duration = Duration::from_secs(1);
+
+    let mut max_late = Duration::from_ticks(0);
+    let mut over_1ms: u32 = 0;
+    let mut samples: u32 = 0;
+    let mut last_report = Instant::now();
+
+    loop {
+        let target = Instant::now() + PERIOD;
+        Timer::at(target).await;
+        let late = Instant::now().saturating_duration_since(target);
+
+        samples += 1;
+        if late > max_late {
+            max_late = late;
+        }
+        if late > Duration::from_millis(1) {
+            over_1ms += 1;
+        }
+
+        if last_report.elapsed() >= REPORT {
+            info!(
+                "canary: max_late={}us over_1ms={}/{}",
+                max_late.as_micros(),
+                over_1ms,
+                samples
+            );
+            max_late = Duration::from_ticks(0);
+            over_1ms = 0;
+            samples = 0;
+            last_report = Instant::now();
         }
     }
 }
