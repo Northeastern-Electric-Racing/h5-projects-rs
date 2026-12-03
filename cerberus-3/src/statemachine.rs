@@ -1,13 +1,15 @@
-//! Handles tracking the car's functional state (`FuncState`: Ready, Pit, Reverse,
-//! Performance, Efficiency, Faulted) and the NERO dash menu position
-//! (`NeroMenu`), and arbitrates transitions between them.
+//! Tracks the car's functional state (`FuncState`) and NERO menu (`NeroMenu`).
+//! Other tasks request changes with the async helpers (`set_ready_state`,
+//! `set_fault_state`, `select_nero_index`, ...). `statemachine_task` applies them,
+//! enforces the transition rules, and sends CarState over CAN. Read the state with
+//! `get_func_state` or `get_active`.
 
-use crate::pedals::get_accel_pressed;
 use crate::pedals::get_brake_pressed;
 use crate::pedals::get_launch_control_enabled;
 use crate::pedals::get_torque_limit;
+use crate::pedals::{get_accel_pressed, get_regen_limit};
 use crate::shutdown::BmsShutdownState;
-use crate::{can, dti, faults, rtds, shutdown};
+use crate::{bms, can, dti, faults, rtds, shutdown};
 use cangen::ToCanFrame;
 use core::cell::Cell;
 use defmt::{bitflags, debug, info, warn};
@@ -19,8 +21,9 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Timer};
+use uom::si::electric_current::ampere;
 use uom::si::f32::Velocity;
-use uom::si::ratio::percent;
+use uom::si::ratio::ratio;
 use uom::si::velocity::mile_per_hour;
 use variant_count::VariantCount;
 
@@ -156,7 +159,7 @@ impl CerberusState {
 
         self.clear_error();
 
-        if get_accel_pressed() && new_state != FuncState::Faulted {
+        if get_accel_pressed() && !matches!(new_state, FuncState::Faulted | FuncState::Ready) {
             debug!("Accelerator should not be pressed when transitioning state");
             self.set_error(TransitionError::ACCEL_PRESSED);
             return Err(());
@@ -165,6 +168,7 @@ impl CerberusState {
         match new_state {
             FuncState::Ready => {
                 self.set_func_state(FuncState::Ready);
+                self.home_mode = true;
                 Ok(())
             }
             FuncState::Faulted => {
@@ -309,12 +313,13 @@ impl CerberusState {
             .with_home_mode(u8::from(self.home_mode))
             .with_nero_index(self.nero_menu as u8)
             .with_car_speed(dti::get_velocity().get::<mile_per_hour>())
-            .with_tsms(shutdown::get_shutdown_state() == shutdown::BmsShutdownState::Closed)
-            .with_torque_limit_percentage(get_torque_limit().get::<percent>())
+            .with_tsms(shutdown::get_shutdown_state() == BmsShutdownState::Closed)
+            .with_torque_limit_percentage(get_torque_limit().get::<ratio>())
             .with_reverse(self.state != FuncState::Reverse)
             .with_launch_control(get_launch_control_enabled())
             .with_functional_state(self.state as u8)
             .with_traction_control(get_traction_control())
+            .with_regen_limit(get_regen_limit().get::<ampere>() as u16)
             .with_state_transition_error(self.transition_error.bits())
     }
 }
@@ -386,6 +391,23 @@ pub async fn statemachine_task(mcu_pin: Peri<'static, PG15>) -> ! {
                 state.clear_error()
             }
             Either3::Third(_) => {}
+        }
+
+        if state.state.is_active()
+            && (shutdown::get_shutdown_state() == BmsShutdownState::Open || !bms::get_precharge_state() && !cfg!(feature = "tsms_overide"))
+        {
+            if rtds::send(rtds::RtdsCommand::CancelRTDS).is_err() {
+                warn!("Failed to cancel RTDS");
+            }
+            let _ = state.transition_functional_state(FuncState::Ready);
+            state.home_mode = true;
+        }
+
+        if state.state == FuncState::Faulted
+            && !faults::critical_fault_active()
+            && !get_accel_pressed()
+        {
+            let _ = state.transition_functional_state(FuncState::Ready);
         }
 
         faults::set_mcu_fault(&mut mcu_output, state.state == FuncState::Faulted);

@@ -1,10 +1,14 @@
-//! This module handles the button presses and calls the appropriate
-//! functions in the pedals and statemachine modules.
+//! `can.rs` calls `register_press(button)` for each WheelButtons frame, and
+//! `button_task` maps each press to a state machine command or a
+//! torque/regen/launch control change.
 
-use crate::{pedals, statemachine};
+use crate::statemachine::{FuncState, get_func_state};
+use crate::{dti, pedals, statemachine};
 use defmt::debug;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
+use uom::si::f32::Velocity;
+use uom::si::velocity::kilometer_per_hour;
 
 const BUTTON_QUEUE_SIZE: usize = 32;
 static PRESSED: Channel<ThreadModeRawMutex, Button, BUTTON_QUEUE_SIZE> = Channel::new();
@@ -58,10 +62,34 @@ pub async fn button_task() -> ! {
             Button::Right => statemachine::increment_nero_index().await,
             Button::Enter => statemachine::select_nero_index().await,
 
-            Button::UpRegen => pedals::increase_regen_limit(statemachine::get_func_state()),
-            Button::DownRegen => pedals::decrease_regen_limit(statemachine::get_func_state()),
-            Button::UpTorque => pedals::increase_torque_limit(),
-            Button::DownTorque => pedals::decrease_torque_limit(),
+            Button::UpRegen => {
+                if get_func_state() == FuncState::Efficiency
+                    || (dti::get_velocity().abs() <= Velocity::new::<kilometer_per_hour>(0.1)
+                        && pedals::get_brake_pressed()
+                        && get_func_state() == FuncState::Performance)
+                {
+                    pedals::increase_regen_limit()
+                }
+            }
+            Button::DownRegen => {
+                if get_func_state() == FuncState::Efficiency
+                    || (dti::get_velocity().abs() <= Velocity::new::<kilometer_per_hour>(0.1)
+                        && pedals::get_brake_pressed()
+                        && get_func_state() == FuncState::Performance)
+                {
+                    pedals::decrease_regen_limit()
+                }
+            }
+            Button::UpTorque => {
+                if get_func_state() == FuncState::Efficiency {
+                    pedals::increase_torque_limit()
+                }
+            }
+            Button::DownTorque => {
+                if get_func_state() == FuncState::Efficiency {
+                    pedals::decrease_torque_limit()
+                }
+            }
 
             Button::ToggleLaunchControl => pedals::toggle_launch_control(),
             Button::ToggleTractionControl => {}

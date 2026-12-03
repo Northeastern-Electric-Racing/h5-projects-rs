@@ -1,10 +1,8 @@
-//! Handles the CAN bus, including initialization and
-//! parsing of incoming messages. The CAN bus is
-//! used to communicate with the BMS, Lightning, and
-//! other devices on the vehicle.
-//! <br>
-//! use ``send_outgoing`` to send a message on the CAN bus, and
-//! use the ``can_inbox_task`` to receive messages from the CAN bus.
+//! Send from any task with `can::send_outgoing(msg.to_can_frame())`. It never
+//! blocks: if the queue is full it is cleared and `CAN_OUTGOING_FAULT` is raised.
+//! `can_inbox_task` decodes every received frame and hands it to its module, and
+//! raises `CAN_INCOMING_FAULT` after 3 s with no frames. New inbound messages
+//! also need a filter slot in `init`.
 
 use crate::bms::{PrechargeState, set_precharge_state};
 use crate::faults::trigger_fault;
@@ -31,7 +29,7 @@ bind_interrupts!(struct Irqs {
 });
 
 /// Capacity of each CAN channel, in `Frame`s.
-pub const CHANNEL_SIZE: usize = 32;
+pub const CHANNEL_SIZE: usize = 256;
 
 /// Frames received off the bus, waiting to be parsed by the rest of the program.
 static INCOMING: Channel<ThreadModeRawMutex, Frame, CHANNEL_SIZE> = Channel::new();
@@ -165,7 +163,7 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
     loop {
         let Ok(frame) = INCOMING
             .receive()
-            .with_timeout(Duration::from_millis(1000))
+            .with_timeout(Duration::from_millis(3000))
             .await
         else {
             trigger_fault(faults::Fault::CAN_INCOMING_FAULT);

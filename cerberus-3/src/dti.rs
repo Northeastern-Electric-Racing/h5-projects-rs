@@ -1,9 +1,11 @@
-//! Handles sending and receiving data from the motor controller over CAN.
-//! Also holds the buffer to smooth out acceleration and regen commands.
+//! Holds the latest DTI motor controller telemetry (RPM, currents, temperatures)
+//! set by `can.rs`, and derives vehicle speed from it. `set_torque` and
+//! `set_regen` filter the command and send it to the controller.
 
 use crate::can;
 use cangen::ToCanFrame;
 use core::cell::RefCell;
+use core::marker::PhantomData;
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use uom::ConstZero;
@@ -18,6 +20,11 @@ pub const POLE_PAIRS: f32 = 10.0;
 pub const GEAR_RATIO: f32 = 39.0 / 13.0;
 pub const KT: f32 = 0.61;
 pub const TIRE_DIAMETER_INCHES: f32 = 16.0;
+const ZERO_CELSIUS: Temperature = Temperature {
+    dimension: PhantomData,
+    units: PhantomData,
+    value: 273.15,
+};
 
 pub struct DtiState {
     rpm: AngularVelocity,
@@ -32,8 +39,8 @@ impl DtiState {
             rpm: AngularVelocity::ZERO,
             ac_current: ElectricCurrent::ZERO,
             dc_current: ElectricCurrent::ZERO,
-            controller_temp: Temperature::ZERO,
-            motor_temp: Temperature::ZERO,
+            controller_temp: ZERO_CELSIUS,
+            motor_temp: ZERO_CELSIUS,
         }
     }
 }

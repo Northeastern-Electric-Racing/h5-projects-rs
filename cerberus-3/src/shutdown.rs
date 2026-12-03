@@ -1,5 +1,5 @@
-//! This module handles the shutdown pins and reports their state over CAN.
-//! Additionally, it tracks the shutdown state as reported by the BMS and provides a function to query it.
+//! Reports the shutdown GPIOs over CAN every 100 ms, and tracks the BMS-reported
+//! shutdown state, read with `get_shutdown_state()`.
 
 use cangen::ToCanFrame;
 use core::sync::atomic::{AtomicBool, Ordering};
