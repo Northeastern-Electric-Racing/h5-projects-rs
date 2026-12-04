@@ -91,7 +91,7 @@ dependencies = [
 [[package]]
 name = "as3935-ner"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=a3935-sensor-SPI-driver#fce6d3549064ed645e98304b49c2ac26ac264e41"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git#a8cc3335c1f4218de6c142adbb2316618ae9aa70"
 dependencies = [
  "defmt 1.2.0",
  "embedded-hal-async",
@@ -286,7 +286,7 @@ dependencies = [
 [[package]]
 name = "cangen"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=cerberus-3%2Fefuse-fault-testing#12d01df81239e46d0420c8a3dcdf708571208f67"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=cerberus-3%2Fefuse-fault-testing#843611328a671ef8d66c575dc2466db29585ad49"
 dependencies = [
  "bitfield-struct 0.13.0",
  "cangen-macro",
@@ -297,7 +297,7 @@ dependencies = [
 [[package]]
 name = "cangen-macro"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=cerberus-3%2Fefuse-fault-testing#12d01df81239e46d0420c8a3dcdf708571208f67"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=cerberus-3%2Fefuse-fault-testing#843611328a671ef8d66c575dc2466db29585ad49"
 dependencies = [
  "definition-rs",
  "heck",
@@ -458,7 +458,7 @@ dependencies = [
 [[package]]
 name = "definition-rs"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=cerberus-3%2Fefuse-fault-testing#12d01df81239e46d0420c8a3dcdf708571208f67"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=cerberus-3%2Fefuse-fault-testing#843611328a671ef8d66c575dc2466db29585ad49"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1531,9 +1531,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "portable-atomic"
