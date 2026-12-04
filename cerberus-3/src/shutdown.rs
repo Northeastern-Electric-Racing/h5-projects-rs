@@ -1,5 +1,5 @@
-//! This module handles the shutdown pins and reports their state over CAN.
-//! Additionally, it tracks the shutdown state as reported by the BMS and provides a function to query it.
+//! Reports the shutdown GPIOs over CAN every 100 ms, and tracks the BMS-reported
+//! shutdown state, read with `get_shutdown_state()`.
 
 use cangen::ToCanFrame;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +29,7 @@ impl From<bool> for BmsShutdownState {
 /// default state is false (open) until BMS confirms that shutdown is false (closed)
 static BMS_SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
-pub async fn update_bms_shutdown(state: BmsShutdownState) {
+pub fn update_bms_shutdown(state: BmsShutdownState) {
     BMS_SHUTDOWN.store(state == BmsShutdownState::Closed, Ordering::Relaxed);
 }
 
@@ -83,8 +83,8 @@ pub async fn report_shutdown_task(pins: ShutdownInputs) {
         let bms_status = cangen::BmsShutdownStatusAsReportedByVcu::new()
             .with_bms_shutdown_as_reported_by_vcu(bms_shutdown);
 
-        can::OUTGOING.send(shutdown_pins.to_can_frame()).await;
-        can::OUTGOING.send(bms_status.to_can_frame()).await;
+        can::send_outgoing(shutdown_pins.to_can_frame());
+        can::send_outgoing(bms_status.to_can_frame());
 
         ticker.next().await;
     }

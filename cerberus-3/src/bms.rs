@@ -1,6 +1,7 @@
-//! Tracks the BMS's precharge state and battery
-//! box temperature, and queues faults if the
-//! BMS stops sending DCL messages.
+//! Tracks the BMS precharge state and battery box temperature. A Floating
+//! precharge raises a fault, and pedals locks torque while precharge isn't
+//! closed. `bms_can_monitor_task` raises `BMS_CAN_MONITOR_FAULT` while no
+//! DCL message arrives for 4 s.
 
 use crate::faults::{self, Fault};
 use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -11,7 +12,7 @@ use num_traits::Float;
 use uom::si::f32::ThermodynamicTemperature as Temperature;
 use uom::si::thermodynamic_temperature::degree_celsius;
 
-#[derive(Clone, Copy, defmt::Format)]
+#[derive(Clone, Copy, defmt::Format, PartialEq)]
 pub(crate) enum PrechargeState {
     Open,
     Floating,

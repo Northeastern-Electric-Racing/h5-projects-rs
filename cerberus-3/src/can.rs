@@ -1,9 +1,11 @@
-//! Handles the CAN bus, including initialization and
-//! parsing of incoming messages. The CAN bus is
-//! used to communicate with the BMS, Lightning, and
-//! other devices on the vehicle.
+//! Send from any task with `can::send_outgoing(msg.to_can_frame())`. It never
+//! blocks: if the queue is full it is cleared and `CAN_OUTGOING_FAULT` is raised.
+//! `can_inbox_task` decodes every received frame and hands it to its module, and
+//! raises `CAN_INCOMING_FAULT` after 3 s with no frames. New inbound messages
+//! also need a filter slot in `init`.
 
 use crate::bms::{PrechargeState, set_precharge_state};
+use crate::faults::trigger_fault;
 use crate::{bms, buttons, dti, efuses, faults, lightning, rtds, shutdown};
 use can_handler::{ExtFilter, NerCan, StdFilter};
 use cangen::{CanMessage, Msg};
@@ -14,7 +16,8 @@ use embassy_stm32::can::{CanConfigurator, CanRx, CanTx};
 use embassy_stm32::can::{IT0InterruptHandler, IT1InterruptHandler};
 use embassy_stm32::{Peri, bind_interrupts, peripherals};
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
-use embassy_sync::channel::Channel;
+use embassy_sync::channel::{Channel, DynamicReceiver, DynamicSender};
+use embassy_time::{Duration, WithTimeout};
 use uom::si::angular_velocity::revolution_per_minute;
 use uom::si::electric_current::ampere;
 use uom::si::f32::{AngularVelocity, ElectricCurrent, ThermodynamicTemperature as Temperature};
@@ -29,9 +32,9 @@ bind_interrupts!(struct Irqs {
 pub const CHANNEL_SIZE: usize = 256;
 
 /// Frames received off the bus, waiting to be parsed by the rest of the program.
-pub static INCOMING: Channel<ThreadModeRawMutex, Frame, CHANNEL_SIZE> = Channel::new();
+static INCOMING: Channel<ThreadModeRawMutex, Frame, CHANNEL_SIZE> = Channel::new();
 /// Frames queued by the program, waiting to go out on the bus.
-pub static OUTGOING: Channel<ThreadModeRawMutex, Frame, CHANNEL_SIZE> = Channel::new();
+static OUTGOING: Channel<ThreadModeRawMutex, Frame, CHANNEL_SIZE> = Channel::new();
 
 /// Peripherals the CAN bus is wired to.
 pub struct CanPins {
@@ -41,7 +44,15 @@ pub struct CanPins {
 }
 
 /// initializes FDCAN peripheral and returns the split CanTx and CanRx structs
-pub fn init(pins: CanPins) -> (CanTx<'static>, CanRx<'static>) {
+pub fn init(
+    pins: CanPins,
+) -> (
+    CanTx<'static>,
+    CanRx<'static>,
+    DynamicReceiver<'static, Frame>,
+    DynamicSender<'static, Frame>,
+    DynamicSender<'static, Frame>,
+) {
     let configurator = CanConfigurator::new(pins.can, pins.rx, pins.tx, Irqs);
 
     const SLOT_1: StdFilter = StdFilter {
@@ -129,7 +140,20 @@ pub fn init(pins: CanPins) -> (CanTx<'static>, CanRx<'static>) {
         ]);
     let (tx, rx, _props) = can.start();
 
-    (tx, rx)
+    (
+        tx,
+        rx,
+        OUTGOING.dyn_receiver(),
+        OUTGOING.dyn_sender(),
+        INCOMING.dyn_sender(),
+    )
+}
+
+pub fn send_outgoing(frame: Frame) {
+    if OUTGOING.try_send(frame).is_err() {
+        OUTGOING.clear();
+        trigger_fault(faults::Fault::CAN_OUTGOING_FAULT);
+    }
 }
 
 #[embassy_executor::task]
@@ -137,7 +161,14 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
     use crate::efuses::EfuseId::*;
 
     loop {
-        let frame = INCOMING.receive().await;
+        let Ok(frame) = INCOMING
+            .receive()
+            .with_timeout(Duration::from_millis(3000))
+            .await
+        else {
+            trigger_fault(faults::Fault::CAN_INCOMING_FAULT);
+            continue;
+        };
         match Msg::decode(&frame) {
             Some(Msg::VcuBootRequest(_)) => {
                 if boot_control::is_valid_request(frame.data()) {
@@ -156,7 +187,7 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
                 Err(e) => debug!("Unknown precharge state: {}", e),
             },
             Some(Msg::ShutdownAsReadByBms(m)) => {
-                shutdown::update_bms_shutdown(m.shutdown_state().into()).await
+                shutdown::update_bms_shutdown(m.shutdown_state().into())
             }
             Some(Msg::MaxDcCurrentCommand(_)) => bms::bms_handle_dcl_message(),
 
@@ -165,19 +196,17 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
                 dti::set_rpm(AngularVelocity::new::<revolution_per_minute>(
                     m.erpm() as f32 / dti::POLE_PAIRS,
                 ))
-                .await
             }
             Some(Msg::TempsFaultCodeStatus(m)) => {
                 if m.motor_temp() > 125.0 {
                     faults::trigger_fault(faults::Fault::MOTOR_TEMP_SENSOR_FAULT);
                 }
-                dti::set_motor_temp(Temperature::new::<degree_celsius>(m.motor_temp())).await;
-                dti::set_controller_temp(Temperature::new::<degree_celsius>(m.controller_temp()))
-                    .await;
+                dti::set_motor_temp(Temperature::new::<degree_celsius>(m.motor_temp()));
+                dti::set_controller_temp(Temperature::new::<degree_celsius>(m.controller_temp()));
             }
             Some(Msg::CurrentsStatus(m)) => {
-                dti::set_ac_current(ElectricCurrent::new::<ampere>(m.ac_current())).await;
-                dti::set_dc_current(ElectricCurrent::new::<ampere>(m.dc_current())).await;
+                dti::set_ac_current(ElectricCurrent::new::<ampere>(m.ac_current()));
+                dti::set_dc_current(ElectricCurrent::new::<ampere>(m.dc_current()));
             }
 
             Some(Msg::DashboardEfuseState(m)) => efuses::send_command(EfuseDashboard, m.state()),

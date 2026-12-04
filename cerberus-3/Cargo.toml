@@ -9,6 +9,7 @@ ecu = "vcu"
 [features]
 disable_reverse = []
 tsms_overide = []
+latency = []
 
 [dependencies]
 boot-control.workspace = true
@@ -26,7 +27,7 @@ heapless.workspace = true
 panic-probe.workspace = true
 strum.workspace = true
 
-cangen.workspace = true
+cangen = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "bump-odyssey-defs" }
 can-handler.workspace = true
 nereth.workspace = true
 
@@ -34,7 +35,7 @@ lsm6dsv16x-ner.workspace = true
 
 num-traits = { version = "0.2", default-features = false, features = ["libm"] }
 variant_count.workspace = true
-embedded-sht3x = "0.2.0"
+embedded-sht3x = { version = "0.2.0", features = ["async"] }
 uom.workspace = true
 
 [lints.rust]

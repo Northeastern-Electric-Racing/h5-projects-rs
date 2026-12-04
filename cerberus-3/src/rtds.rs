@@ -1,7 +1,7 @@
-//! RTDS (ready to drive sound) <br>
-//!
-//! Use `rtds::send(RtdsCommand)` to send commands to the RTDS task,
-//! either creating a 1.5 second sound or a continuous beep.
+//! Play the 1.5 s ready to drive sound or the 1 s reverse beep with
+//! `rtds::sound_rtds()`, `start_reverse_rtds()`, `stop_reverse_rtds()` or
+//! `rtds::send(RtdsCommand)`. These never block; a full queue raises `RTDS_FAULT`.
+//! The pin stays off while shutdown is open, and the horn only sounds in release builds.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -236,7 +236,7 @@ pub async fn rtds_task(pin: Peri<'static, peripherals::PD2>) {
                     .with_pin_state(u8::from(is_pin_on()))
                     .with_reverse_state(u8::from(is_reversing()))
                     .with_sounding_state(u8::from(is_sounding()));
-                can::OUTGOING.send(rtds_pins.to_can_frame()).await;
+                can::send_outgoing(rtds_pins.to_can_frame());
             }
         }
     }

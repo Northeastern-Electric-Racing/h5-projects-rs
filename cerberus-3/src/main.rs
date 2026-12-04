@@ -89,22 +89,19 @@ async fn main(spawner: Spawner) -> ! {
     let p = embassy_stm32::init(config);
 
     // CAN
-    let (can_tx_half, can_rx_half) = can::init(CanPins {
-        can: p.FDCAN2,
-        rx: p.PB5,
-        tx: p.PB6,
-    });
+    let (can_tx_half, can_rx_half, outgoing_receiver, outgoing_sender, incoming_sender) =
+        can::init(CanPins {
+            can: p.FDCAN2,
+            rx: p.PB5,
+            tx: p.PB6,
+        });
     let mut bootloader = boot_control::Bootloader::new(p.FLASH);
     spawner.spawn(
-        can_handler::can_tx(
-            can_tx_half,
-            can::OUTGOING.dyn_receiver(),
-            can::OUTGOING.dyn_sender(),
-        )
-        .expect("Failed to spawn ner_can::can_tx()."),
+        can_handler::can_tx(can_tx_half, outgoing_receiver, outgoing_sender)
+            .expect("Failed to spawn ner_can::can_tx()."),
     );
     spawner.spawn(
-        can_handler::can_rx(can_rx_half, can::INCOMING.dyn_sender())
+        can_handler::can_rx(can_rx_half, incoming_sender)
             .expect("Failed to spawn ner_can::can_rx()."),
     );
     // Confirm basic startup to prevent rollback on the next reset.
@@ -272,6 +269,9 @@ async fn main(spawner: Spawner) -> ! {
         })
         .expect("Failed to spawn debug::debug_task()."),
     );
+    if cfg!(feature = "latency") {
+        spawner.spawn(debug::latency_canary_task().expect("Failed to spawn debug::canary_task()."))
+    }
 
     // Watchdog
     let mut watchdog = IndependentWatchdog::new(p.IWDG, 1_000_000);
