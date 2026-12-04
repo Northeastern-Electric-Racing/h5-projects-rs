@@ -394,7 +394,8 @@ pub async fn statemachine_task(mcu_pin: Peri<'static, PG15>) -> ! {
         }
 
         if state.state.is_active()
-            && (shutdown::get_shutdown_state() == BmsShutdownState::Open || !bms::get_precharge_state() && !cfg!(feature = "tsms_overide"))
+            && (shutdown::get_shutdown_state() == BmsShutdownState::Open
+                || !bms::get_precharge_state() && !cfg!(feature = "tsms_overide"))
         {
             if rtds::send(rtds::RtdsCommand::CancelRTDS).is_err() {
                 warn!("Failed to cancel RTDS");
