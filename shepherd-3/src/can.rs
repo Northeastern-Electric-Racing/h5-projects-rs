@@ -60,7 +60,8 @@ pub fn init(r: crate::CanResources) -> (CanTx<'static>, CanRx<'static>) {
 #[embassy_executor::task]
 pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -> ! {
     use crate::units::{Current, Voltage};
-    use crate::{charging, pack};
+    use crate::validated::reported;
+    use crate::charging;
     use cangen::Msg;
     use uom::si::electric_current::ampere;
     use uom::si::electric_potential::volt;
@@ -78,18 +79,18 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
                 }
             },
             Some(Msg::ChargerBoxStatus(m)) => {
-                charging::alert_charger_received();
-                pack::analyzer::store_can_pack_current(Current::new::<ampere>(m.current()));
-                pack::analyzer::store_can_ts_voltage(Voltage::new::<volt>(m.voltage()));
+                charging::note_charger_frame();
+                reported::store_pack_current(Current::new::<ampere>(m.current()), reported::Reporter::Charger);
+                reported::store_ts_voltage(Voltage::new::<volt>(m.voltage()), reported::Reporter::Charger);
             },
             Some(Msg::CurrentsStatus(_)) => {
                 if let Some(current) = decode_dti_current(frame.data()) {
-                    pack::analyzer::store_can_pack_current(current);
+                    reported::store_pack_current(current, reported::Reporter::Dti);
                 }
             },
             Some(Msg::ErpmDutyInputVoltageStatus(_)) => {
                 if let Some(voltage) = decode_dti_voltage(frame.data()) {
-                    pack::analyzer::store_can_ts_voltage(voltage);
+                    reported::store_ts_voltage(voltage, reported::Reporter::Dti);
                 }
             },
             Some(Msg::ShepherdBmsPwmPercent(pwm)) => charging::update_pwm_duty_cycle(&pwm),
