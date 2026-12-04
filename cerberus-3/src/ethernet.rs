@@ -8,6 +8,8 @@ use embassy_sync::channel::Channel;
 use embassy_time::Timer;
 use nereth::{NerEth, topics};
 
+use crate::{faults, faults::Fault};
+
 const ID: u8 = 4;
 
 pub struct EthernetResources {
@@ -53,12 +55,14 @@ pub async fn ethernet_task(spawner: Spawner, r: EthernetResources) {
         Ok(eth) => eth,
         Err(e) => {
             defmt::error!("Failed to initialize ethernet: {:?}", e);
+            faults::trigger_fault(Fault::ETHERNET_FAULT);
             return;
         }
     };
 
     let Some(mut publishers) = Topic::publishers(&eth).await else {
         defmt::error!("Failed to get publishers");
+        faults::trigger_fault(Fault::ETHERNET_FAULT);
         return;
     };
 
