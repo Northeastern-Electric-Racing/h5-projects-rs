@@ -249,6 +249,14 @@ impl Segments {
         #[cfg(not(feature = "hil"))]
         let diagnostics = self.service.run(startup).await;
 
+        // report isoSPI comms health. comms are broken while the Service is splitting, verifying, or has given up.
+        #[cfg(not(feature = "hil"))]
+        {
+            let state = self.service.isospi_recovery_state();
+            let report = if state.is_splitting() || state.is_verifying() || state.is_failed() { crate::faults::PassFailAction::NotifyBad } else { crate::faults::PassFailAction::NotifyOkay };
+            let _ = crate::faults::try_queue(crate::faults::FaultCommand::SegmentCommsFault(report));
+        }
+
         // handle diagnostics
         #[cfg(not(feature = "hil"))]
         {
