@@ -20,15 +20,12 @@ pub async fn hv_plate_debug() {
     loop {
         subscription.wait().await;
 
-        // Only consumed by the monitor block, so annotated for the `DEFMT_MONITOR=off` build.
+        // `accumulated`, `flag` and `status` are read only by the monitor block below.
         let current_voltage = current_voltage_ready.get().nice();
         let voltages = voltages_ready.get().nice();
-        #[cfg_attr(not(defmt_monitor), allow(unused_variables))]
         let accumulated = accumulated_ready.get().nice();
-        #[cfg_attr(not(defmt_monitor), allow(unused_variables))]
         let flag = flag_ready.get().nice();
         let aux = aux_ready.get().nice();
-        #[cfg_attr(not(defmt_monitor), allow(unused_variables))]
         let status = status_ready.get().nice();
 
         '_debug_log: {

@@ -132,7 +132,6 @@ pub mod analyzer {
         }
     }
 
-    #[allow(dead_code)]
     #[derive(Copy, Clone)]
     pub struct CriticalChipValue<T> {
         /// The critical value being stored here.
@@ -140,7 +139,6 @@ pub mod analyzer {
         /// Chip the critical value was measured from.
         chip: ChipId,
     }
-    #[allow(dead_code)]
     impl<T> CriticalChipValue<T> {
         pub const fn value_ref(&self) -> &T {
             &self.value
@@ -157,7 +155,6 @@ pub mod analyzer {
 
     /// 6 consoles 10 computers
     #[derive(Copy, Clone)]
-    #[allow(dead_code)]
     pub struct Analyzer {
         pub corrected_cell_voltages: IndexByChip<IndexByCell<Voltage>>,
 
@@ -490,7 +487,7 @@ pub mod analyzer {
         // ANALYZER that other tasks read/take snapshots of.
         let mut working_analyzer: Option<Analyzer> = None;
 
-        #[allow(unused)]
+        #[cfg(defmt_monitor)]
         let mut analyzer_task_run_count: usize = 0;
 
         // This block of code assumes that all of these are getting filled by the segments task every cycle. If in the future,

@@ -1,7 +1,6 @@
 //! Open-circuit voltage: when the pack is at rest, and what the cells read at that moment.
 //!
 //! Latched here rather than in the analyzer because it waits on a current threshold, judged at the shunt's cadence rather than the segments'.
-#![cfg_attr(not(defmt_monitor), allow(dead_code))]
 
 use embassy_time::{Duration, Instant};
 
