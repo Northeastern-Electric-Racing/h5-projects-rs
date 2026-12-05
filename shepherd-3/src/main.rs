@@ -12,7 +12,6 @@ use defmt_rtt as _;
 
 pub mod segments;
 pub mod hv_plate;
-pub mod hardfault;
 pub mod can;
 pub mod clocks;
 pub mod units;
@@ -147,8 +146,7 @@ async fn main(spawner: Spawner) {
 
     let p = embassy_stm32::init(clocks::rcc_config());
 
-    let last_crash = hardfault::report_last_reset();
-    hardfault::set_watchdog_debug_freeze();
+    let last_crash = crash_handler::init();
 
     let mut bootloader = boot_control::Bootloader::new(p.FLASH);
     let r = split_resources!(p);
@@ -167,7 +165,7 @@ async fn main(spawner: Spawner) {
         spawner.spawn(can_handler::can_props(embassy_stm32::pac::FDCAN2).expect("Failed to spawn can_handler::can_props()."));
         spawner.spawn(can::can_irq_monitor().expect("Failed to spawn can::can_irq_monitor()."));
     }
-    spawner.spawn(hardfault::crash_report_task(last_crash).expect("Failed to spawn hardfault::crash_report_task()."));
+    spawner.spawn(crash_handler::crash_report_task(last_crash, can::OUTGOING.dyn_sender(), can::crash_frame).expect("Failed to spawn crash_handler::crash_report_task()."));
     spawner.spawn(default_task(r.default).expect("Failed to spawn default_task()."));
     spawner.spawn(segments::segments_task(r.segment_isospi_linea, r.segment_isospi_lineb).expect("Failed to spawn segments::segments_task()."));
     spawner.spawn(hv_plate::hv_plate_task(r.hv_plate).expect("Failed to spawn hv_plate::hv_plate_task()."));

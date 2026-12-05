@@ -426,6 +426,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "crash-handler"
+version = "0.1.0"
+dependencies = [
+ "can-handler",
+ "cortex-m",
+ "cortex-m-rt",
+ "defmt 1.2.0",
+ "embassy-executor",
+ "embassy-stm32",
+ "embassy-sync",
+ "embassy-time",
+]
+
+[[package]]
 name = "crc"
 version = "3.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1933,6 +1947,7 @@ dependencies = [
  "cangen",
  "cortex-m",
  "cortex-m-rt",
+ "crash-handler",
  "defmt 1.2.0",
  "defmt-monitor",
  "defmt-rtt",
