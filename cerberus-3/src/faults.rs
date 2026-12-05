@@ -35,7 +35,8 @@ pub enum Fault {
     ONBOARD_PEDAL_DIFFERENCE_FAULT,
     RTDS_FAULT,
     LV_LOW_VOLTAGE_FAULT,
-    // DO NOT ADD MORE THAN 32 FAULTS. THIS MUST FIT NEATLY IN A U32
+    EFUSE_FAULT,
+    ETHERNET_FAULT, // DO NOT ADD MORE THAN 32 FAULTS. THIS MUST FIT NEATLY IN A U32
 }
 const _: () = assert!(Fault::COUNT <= 32);
 
@@ -137,6 +138,8 @@ impl AllFaults {
             .with_RTDS_FAULT(self.get_fault(Fault::RTDS_FAULT))
             .with_LV_LOW_VOLTAGE_FAULT(self.get_fault(Fault::LV_LOW_VOLTAGE_FAULT))
             .with_PRECHARGE_FLOATING_FAULT(self.get_fault(Fault::PRECHARGE_FLOATING_FAULT))
+            .with_EFUSE_FAULT(self.get_fault(Fault::EFUSE_FAULT))
+            .with_ETHERNET_FAULT(self.get_fault(Fault::ETHERNET_FAULT))
             .to_can_frame()
     }
 
