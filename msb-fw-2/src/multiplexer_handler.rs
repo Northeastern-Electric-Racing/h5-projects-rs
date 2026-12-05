@@ -212,7 +212,6 @@ pub async fn mux_scan_task(r: MuxResources) {
 
     let sender = MUX_SNAPSHOT.sender();
     let mut ticker = Ticker::every(SCAN_PERIOD);
-    
 
     loop {
         let mut snapshot = MuxSnapshot::EMPTY;

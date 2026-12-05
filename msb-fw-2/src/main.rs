@@ -25,7 +25,6 @@ use msb_fw_2::{
     strain_gauge, thermocouple,
 };
 
-
 use {defmt_rtt as _, panic_probe as _};
 
 #[embassy_executor::main]
@@ -201,18 +200,18 @@ async fn main(spawner: Spawner) -> ! {
             .expect("Failed to spawn wheel_speed::wheel_speed_task()."),
     );
 
-        let can_resources = CanResources {
-            can: p.FDCAN2,
-            rx: p.PB5,
-            tx: p.PB6,
-        };
-        let mut bootloader = boot_control::Bootloader::new(p.FLASH);
-        // Confirm basic startup to prevent rollback on the next reset.
-        // Device initialization continues in application tasks.
-        bootloader
-            .confirm_boot()
-            .expect("Failed to confirm application startup");
-        can::start(spawner, can_resources, bootloader);
+    let can_resources = CanResources {
+        can: p.FDCAN2,
+        rx: p.PB5,
+        tx: p.PB6,
+    };
+    let mut bootloader = boot_control::Bootloader::new(p.FLASH);
+    // Confirm basic startup to prevent rollback on the next reset.
+    // Device initialization continues in application tasks.
+    bootloader
+        .confirm_boot()
+        .expect("Failed to confirm application startup");
+    can::start(spawner, can_resources, bootloader);
 
     let mut watchdog = wdg::IndependentWatchdog::new(p.IWDG, 1000000);
     watchdog.unleash();
