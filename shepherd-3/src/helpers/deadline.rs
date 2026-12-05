@@ -21,6 +21,11 @@ impl Deadline {
         Self { inner: instant }
     }
 
+    /// Creates a `Deadline` that expires `duration` after `now`, for a caller that has already read the clock.
+    pub fn expire_after(now: Instant, duration: Duration) -> Self {
+        Self { inner: now + duration }
+    }
+
     /// Creates a `Deadline` that expires immediately.
     ///
     /// This could be useful if you need something to run immediately on the first
