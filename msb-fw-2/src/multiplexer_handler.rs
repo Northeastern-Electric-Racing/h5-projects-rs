@@ -12,7 +12,7 @@ use embassy_sync::watch::Watch;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 
 /// Settling time after a SEL change. The D-side RC filter has τ = 10 µs; ~9τ settles to 12 bits.
-const MUX_SETTLE_US: u64 = 100;
+const MUX_SETTLE_US: u64 = 2000; // 1ms??
 
 /// ADC sample time, matching the C firmware (92.5 cycles).
 const SAMPLE_TIME: SampleTime = SampleTime::Cycles925;
@@ -212,6 +212,7 @@ pub async fn mux_scan_task(r: MuxResources) {
 
     let sender = MUX_SNAPSHOT.sender();
     let mut ticker = Ticker::every(SCAN_PERIOD);
+    
 
     loop {
         let mut snapshot = MuxSnapshot::EMPTY;
