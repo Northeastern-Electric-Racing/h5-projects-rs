@@ -12,7 +12,7 @@ use embassy_sync::watch::Watch;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 
 /// Settling time after a SEL change. The D-side RC filter has τ = 10 µs; ~9τ settles to 12 bits.
-const MUX_SETTLE_US: u64 = 100;
+const MUX_SETTLE_US: u64 = 2000; //2ms
 
 /// ADC sample time, matching the C firmware (92.5 cycles).
 const SAMPLE_TIME: SampleTime = SampleTime::Cycles925;
