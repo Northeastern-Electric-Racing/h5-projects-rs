@@ -270,7 +270,6 @@ dependencies = [
 [[package]]
 name = "can-handler"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#e98b8c6ba4e2ca389e843b8aa9eb9a36be245606"
 dependencies = [
  "defmt 1.2.0",
  "defmt-monitor",
@@ -422,6 +421,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "crash-handler"
+version = "0.1.0"
+dependencies = [
+ "can-handler",
+ "cortex-m",
+ "cortex-m-rt",
+ "defmt 1.2.0",
+ "embassy-executor",
+ "embassy-stm32",
+ "embassy-sync",
+ "embassy-time",
 ]
 
 [[package]]
@@ -1932,6 +1945,7 @@ dependencies = [
  "cangen",
  "cortex-m",
  "cortex-m-rt",
+ "crash-handler",
  "defmt 1.2.0",
  "defmt-monitor",
  "defmt-rtt",
