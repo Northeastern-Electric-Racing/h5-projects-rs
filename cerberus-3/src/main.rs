@@ -276,9 +276,6 @@ async fn main(spawner: Spawner) -> ! {
         })
         .expect("Failed to spawn debug::debug_task()."),
     );
-    if cfg!(feature = "latency") {
-        spawner.spawn(debug::latency_canary_task().expect("Failed to spawn debug::canary_task()."))
-    }
 
     // Watchdog
     let mut watchdog = IndependentWatchdog::new(p.IWDG, 1_000_000);

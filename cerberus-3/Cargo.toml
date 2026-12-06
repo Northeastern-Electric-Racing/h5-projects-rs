@@ -9,7 +9,6 @@ ecu = "vcu"
 [features]
 disable_reverse = []
 tsms_overide = []
-latency = []
 
 [dependencies]
 boot-control.workspace = true
