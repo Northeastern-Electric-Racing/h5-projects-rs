@@ -63,15 +63,6 @@ pub async fn can_inbox_task() -> ! {
     loop {
         let frame = INCOMING.receive().await;
 
-        use embedded_can::Id;
-        use embedded_can::ExtendedId;
-        use cangen::ChargerBoxStatus;
-        // if *frame.id() == Id::Extended(ExtendedId::new(0x18FF50E5).unwrap()) {
-        //     defmt_monitor::monitor!("RxDebug/received", desc = "", "{}", "ChargerBoxStatus");
-        //     defmt::info!("ChargerBoxStatus dlc={} rtr={} data={=[u8]:x}", frame.header().len(), frame.header().rtr(), frame.data());
-        //     //let m: ChargerBoxStatus = ChargerBoxStatus::from_bits(*frame.data())
-        // }
-
         match Msg::decode(&frame) {
             Some(Msg::ChargerBoxStatus(m)) => {
                 charging::alert_charger_received();

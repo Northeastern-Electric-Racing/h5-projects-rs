@@ -34,9 +34,9 @@ mod state {
     use super::*;
 
     // How long a `LongChargeUp` session should last before expiring.
-    const LONG_CHARGE_DURATION: Duration = Duration::from_secs(10 * 60); // u_TODO revert this
+    const LONG_CHARGE_DURATION: Duration = Duration::from_secs(15 * 60);
     /// How much current we should request from the charger while in `LongChargeUp`.
-    const LONG_CHARGE_CURRENT: Current = Current::from_amps(10.0); // u_TODO reduce this when not HIL
+    const LONG_CHARGE_CURRENT: Current = Current::from_amps(5.0);
     #[derive(Copy, Clone, defmt::Format)]
     pub struct LongChargeUp {
         /// RUNTIME FIELD. When this `LongChargeUp` session should expire (based on LONG_CHARGE_DURATION).

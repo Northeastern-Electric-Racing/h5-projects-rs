@@ -304,7 +304,11 @@ impl FaultFlags {
 
     /// Checks if any critical faults are currently active.
     pub fn are_critical_faults_active(&self) -> bool {
-        self.flags.load(Ordering::Relaxed) & FaultId::CRITICAL_MASK != 0
+        if cfg!(feature = "hil") {
+            false
+        } else {
+            self.flags.load(Ordering::Relaxed) & FaultId::CRITICAL_MASK != 0
+        }
     }
 }
 
@@ -409,9 +413,7 @@ mod api {
     }
 
     pub fn are_critical_faults_active() -> bool {
-        //FLAGS.are_critical_faults_active()
-        // u_TODO undo this
-        false
+        FLAGS.are_critical_faults_active()
     }
 
     /// Adds a fault to the fault queue.
