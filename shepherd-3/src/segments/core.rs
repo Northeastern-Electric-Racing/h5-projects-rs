@@ -474,6 +474,7 @@ pub mod jobs {
         }
 
         /// Update the Config registers cache.
+        #[cfg(not(feature = "hil"))]
         pub async fn job_update_config_registers(&mut self) -> Result<(), UpdateError> {
             static DIAGNOSTICS: JobDiagnosticsContainer = JobDiagnosticsContainer::new();
             let run = DIAGNOSTICS.start();
@@ -807,6 +808,11 @@ pub mod task {
                     all_successful = false;
                 }
 
+                // The HIL model serves no RDCFGA/RDCFGB, so this job always fails
+                // there, `all_successful` never goes true, SEGMENTS_FRESH_DATA_SIGNAL
+                // is never signalled, and every task waiting on it stalls forever.
+                // Nothing reads the config cache, so skipping it costs nothing.
+                #[cfg(not(feature = "hil"))]
                 if let Err(err) = segments.job_update_config_registers().await {
                     // We probably don't need to do this job every loop but it is easier to for consistency
                     defmt::error!("Segments: Inside `segments_task()`: `job_update_config_registers()` failed. Error: {}", err);

@@ -2543,6 +2543,7 @@ pub mod config {
 
     impl super::CacheData {
         /// Updates ConfigA/B data.
+        #[cfg(not(feature = "hil"))]
         pub(in crate::segments) async fn update_config(&self, api: &mut alias::Api) -> Result<(), UpdateError> {
             self.config.update(api).await
         }
