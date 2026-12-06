@@ -66,9 +66,9 @@ dependencies = [
 
 [[package]]
 name = "anyhow"
-version = "1.0.104"
+version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "approx"
@@ -89,10 +89,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "as3935-ner"
+version = "0.1.0"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+dependencies = [
+ "defmt 1.2.0",
+ "embedded-hal-async",
+ "uom",
+]
+
+[[package]]
 name = "assign-resources"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "840ad5d907de7448d88a3f22b4a7b5d326c6eb3deeb9f94cfaaec7354a80b305"
+
+[[package]]
+name = "atlas"
+version = "0.1.0"
+dependencies = [
+ "can-bootloader-config",
+ "can-bootloader-core",
+ "can-handler",
+ "cortex-m",
+ "cortex-m-rt",
+ "defmt 1.2.0",
+ "defmt-rtt",
+ "embassy-boot-stm32",
+ "embassy-executor",
+ "embassy-stm32",
+ "embassy-sync",
+ "embassy-time",
+ "embedded-can",
+ "panic-probe",
+]
 
 [[package]]
 name = "atomic_enum"
@@ -194,21 +224,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "boot-control"
+version = "0.1.0"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+dependencies = [
+ "can-bootloader-config",
+ "cortex-m",
+ "embassy-boot",
+ "embassy-stm32",
+ "embassy-sync",
+]
+
+[[package]]
 name = "byteorder"
-version = "1.5.0"
+version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "bytes"
-version = "1.12.1"
+version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
+checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+
+[[package]]
+name = "can-bootloader-config"
+version = "0.1.0"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "can-bootloader-core"
+version = "0.1.0"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+dependencies = [
+ "crc",
+ "defmt 1.2.0",
+ "embassy-boot",
+ "embassy-time",
+ "embedded-can",
+ "embedded-storage",
+]
 
 [[package]]
 name = "can-handler"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f170715b8bd3fd0431fa79bc8d4867535984ca7b"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
 dependencies = [
  "defmt 1.2.0",
  "defmt-monitor",
@@ -218,13 +281,13 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "embedded-can",
- "heapless 0.9.3",
+ "heapless 0.9.4",
 ]
 
 [[package]]
 name = "cangen"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f170715b8bd3fd0431fa79bc8d4867535984ca7b"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
 dependencies = [
  "bitfield-struct 0.13.0",
  "cangen-macro",
@@ -235,7 +298,7 @@ dependencies = [
 [[package]]
 name = "cangen-macro"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f170715b8bd3fd0431fa79bc8d4867535984ca7b"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
 dependencies = [
  "definition-rs",
  "heck",
@@ -246,19 +309,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "cc"
-version = "1.11.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33ef9e3e8154a45c7a95cff4c1299702106ad94062d7bb85fdc5d3a5afd91d45"
-dependencies = [
- "find-msvc-tools",
- "shlex",
-]
-
-[[package]]
 name = "cerberus-3"
 version = "0.1.0"
 dependencies = [
+ "boot-control",
  "can-handler",
  "cangen",
  "cortex-m",
@@ -272,7 +326,7 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "embedded-sht3x",
- "heapless 0.9.3",
+ "heapless 0.9.4",
  "lsm6dsv16x-ner",
  "nereth",
  "num-traits",
@@ -405,7 +459,7 @@ dependencies = [
 [[package]]
 name = "definition-rs"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f170715b8bd3fd0431fa79bc8d4867535984ca7b"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -572,6 +626,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ba39bdf557eef05f2c1c2e986cbab6b85329b922e7606e5b63ee4c5037ba77a"
 
 [[package]]
+name = "embassy-boot"
+version = "0.7.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=8935e71155895245a52f888a3d43b83d8ccdd973#8935e71155895245a52f888a3d43b83d8ccdd973"
+dependencies = [
+ "defmt 1.2.0",
+ "document-features",
+ "embassy-crypto",
+ "embassy-embedded-hal",
+ "embassy-sync",
+ "embedded-storage",
+ "embedded-storage-async",
+]
+
+[[package]]
+name = "embassy-boot-stm32"
+version = "0.8.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=8935e71155895245a52f888a3d43b83d8ccdd973#8935e71155895245a52f888a3d43b83d8ccdd973"
+dependencies = [
+ "cortex-m",
+ "defmt 1.2.0",
+ "embassy-boot",
+ "embedded-storage",
+]
+
+[[package]]
 name = "embassy-crypto"
 version = "0.1.0"
 source = "git+https://github.com/embassy-rs/embassy?rev=8935e71155895245a52f888a3d43b83d8ccdd973#8935e71155895245a52f888a3d43b83d8ccdd973"
@@ -658,7 +737,7 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "embedded-io-async 0.7.0",
- "heapless 0.9.3",
+ "heapless 0.9.4",
  "xarxa",
  "xarxa-driver",
 ]
@@ -703,7 +782,7 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "embedded-storage",
  "embedded-storage-async",
- "heapless 0.9.3",
+ "heapless 0.9.4",
  "nb 1.1.0",
  "proc-macro2",
  "quote",
@@ -725,7 +804,7 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "futures-core",
  "futures-sink",
- "heapless 0.9.3",
+ "heapless 0.9.4",
 ]
 
 [[package]]
@@ -757,7 +836,7 @@ version = "0.3.2"
 source = "git+https://github.com/embassy-rs/embassy?rev=8935e71155895245a52f888a3d43b83d8ccdd973#8935e71155895245a52f888a3d43b83d8ccdd973"
 dependencies = [
  "embassy-executor-timer-queue",
- "heapless 0.9.3",
+ "heapless 0.9.4",
 ]
 
 [[package]]
@@ -918,12 +997,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
-name = "find-msvc-tools"
-version = "0.1.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
-
-[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -958,14 +1031,12 @@ checksum = "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
 
 [[package]]
 name = "generator"
-version = "0.8.12"
+version = "0.8.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea6c6a73cd1aa4f4f00c02b109fa55d3a9d6ecc2fc4f53177b74ed6ee23b0c53"
+checksum = "66831419d9074e766421508dff218bf79d99616bc5e56e34599d3b433714a4a4"
 dependencies = [
- "cc",
  "libc",
  "log",
- "rustversion",
  "windows-core",
  "windows-sys",
 ]
@@ -1019,9 +1090,9 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
-version = "0.17.1"
+version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "hdc2021-ner"
@@ -1044,9 +1115,9 @@ dependencies = [
 
 [[package]]
 name = "heapless"
-version = "0.9.3"
+version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25ba4bd83f9415b58b4ed8dc5714c76e626a105be4646c02630ad730ad3b5aa4"
+checksum = "411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2"
 dependencies = [
  "defmt 1.2.0",
  "hash32",
@@ -1115,6 +1186,8 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 name = "lightning"
 version = "0.1.0"
 dependencies = [
+ "as3935-ner",
+ "boot-control",
  "can-handler",
  "cangen",
  "cortex-m",
@@ -1128,8 +1201,10 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "embedded-can",
- "heapless 0.9.3",
+ "embedded-hal-bus",
+ "heapless 0.9.4",
  "panic-probe",
+ "uom",
 ]
 
 [[package]]
@@ -1165,9 +1240,9 @@ dependencies = [
 
 [[package]]
 name = "litrs"
-version = "1.0.1"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
+checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "log"
@@ -1177,32 +1252,32 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "logos"
-version = "0.16.1"
+version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb2c55a318a87600ea870ff8c2012148b44bf18b74fad48d0f835c38c7d07c5f"
+checksum = "43aa7fd33c3475f72ae40d32be4e4b317123328ccd0d82bc6e5d201255b43a2b"
 dependencies = [
  "logos-derive",
 ]
 
 [[package]]
 name = "logos-codegen"
-version = "0.16.1"
+version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58b3ffaa284e1350d017a57d04ada118c4583cf260c8fb01e0fe28a2e9cf8970"
+checksum = "5b90b35c1a21797fd0906d863686fb868f7320207e4181c0806ed35492a8524a"
 dependencies = [
  "fnv",
  "proc-macro2",
  "quote",
  "regex-automata",
  "regex-syntax",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
 name = "logos-derive"
-version = "0.16.1"
+version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52d3a9855747c17eaf4383823f135220716ab49bea5fbea7dd42cc9a92f8aa31"
+checksum = "8b915f4c80ef3d8d1108ceb52f698129f02f7d9c1b30b82b2c57b7aa391b4735"
 dependencies = [
  "logos-codegen",
 ]
@@ -1223,7 +1298,7 @@ dependencies = [
 [[package]]
 name = "lsm6dsv16x-ner"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f170715b8bd3fd0431fa79bc8d4867535984ca7b"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
 dependencies = [
  "defmt 1.2.0",
  "embassy-time",
@@ -1297,15 +1372,15 @@ dependencies = [
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "micromath"
-version = "2.1.0"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3c8dda44ff03a2f238717214da50f65d5a53b45cd213a7370424ffdb6fae815"
+checksum = "0b8215034f6bc076597465737e237afa33ca92c0f16c76647268a6953a4b7fcf"
 
 [[package]]
 name = "micropb"
@@ -1313,7 +1388,7 @@ version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f230481974d8a9771d7f256e8c52dcfd6cae099d9463150d6a690a4955706e33"
 dependencies = [
- "heapless 0.9.3",
+ "heapless 0.9.4",
  "num-traits",
 ]
 
@@ -1361,6 +1436,7 @@ dependencies = [
 name = "msb-fw-2"
 version = "0.1.0"
 dependencies = [
+ "boot-control",
  "can-handler",
  "cangen",
  "cortex-m",
@@ -1375,7 +1451,8 @@ dependencies = [
  "embassy-time",
  "embedded-hal-bus",
  "hdc2021-ner",
- "heapless 0.9.3",
+ "heapless 0.9.4",
+ "libm",
  "lis2mdl-ner",
  "lsm6dsv16x-ner",
  "panic-probe",
@@ -1401,7 +1478,7 @@ checksum = "8d5439c4ad607c3c23abf66de8c8bf57ba8adcd1f129e699851a6e43935d339d"
 [[package]]
 name = "nereth"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f170715b8bd3fd0431fa79bc8d4867535984ca7b"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
 dependencies = [
  "defmt 1.2.0",
  "embassy-executor",
@@ -1409,7 +1486,7 @@ dependencies = [
  "embassy-stm32",
  "embassy-sync",
  "getrandom 0.2.17",
- "heapless 0.9.3",
+ "heapless 0.9.4",
  "micropb",
  "micropb-gen",
  "protox",
@@ -1455,9 +1532,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "portable-atomic"
@@ -1638,9 +1715,9 @@ dependencies = [
 
 [[package]]
 name = "regex"
-version = "1.13.1"
+version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f020237b6c8eed93db2e2cb53c00c60a8e1bc73da7d073199a1180401450218d"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -1650,9 +1727,9 @@ dependencies = [
 
 [[package]]
 name = "regex-automata"
-version = "0.4.18"
+version = "0.4.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad8553b9b26413251cbf30e620595c7a41b3887f03da04579c0e6b0d6a06b4b2"
+checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -1661,9 +1738,9 @@ dependencies = [
 
 [[package]]
 name = "regex-syntax"
-version = "0.8.11"
+version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rustc_version"
@@ -1695,12 +1772,6 @@ dependencies = [
  "linux-raw-sys",
  "windows-sys",
 ]
-
-[[package]]
-name = "rustversion"
-version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "schemars"
@@ -1735,9 +1806,9 @@ checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
 
 [[package]]
 name = "sdio"
-version = "0.5.3"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e483c3164ca053d1349be3183b0cf2bd966eb6c1a4623f6d8875cf507649971"
+checksum = "c3ae94230c2a14b626111b605585540b18bbd7d57504b1d1bb881369c70779aa"
 dependencies = [
  "aligned",
  "block-device-driver",
@@ -1810,9 +1881,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.156"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "5ff6772e1658675ee7446b4443a9723add91340a1081c4e31432767c910f7cc3"
 dependencies = [
  "itoa",
  "memchr",
@@ -1857,6 +1928,7 @@ dependencies = [
  "adbms6830b",
  "assign-resources",
  "atomic_enum",
+ "boot-control",
  "can-handler",
  "cangen",
  "cortex-m",
@@ -1874,7 +1946,7 @@ dependencies = [
  "embedded-hal-async",
  "embedded-hal-bus",
  "function_name",
- "heapless 0.9.3",
+ "heapless 0.9.4",
  "libm",
  "static_cell",
  "strum",
@@ -1883,16 +1955,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "shlex"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
 name = "smallvec"
-version = "1.16.5"
+version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
+checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "spin"
@@ -2037,7 +2103,7 @@ dependencies = [
  "embassy-stm32",
  "embassy-sync",
  "embassy-time",
- "heapless 0.9.3",
+ "heapless 0.9.4",
  "panic-probe",
 ]
 
@@ -2072,9 +2138,9 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.1+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap",
  "serde_core",
@@ -2096,9 +2162,9 @@ dependencies = [
 
 [[package]]
 name = "toml_parser"
-version = "1.1.5+spec-1.1.0"
+version = "1.1.7+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
 ]
@@ -2403,7 +2469,7 @@ dependencies = [
  "critical-section",
  "defmt 1.2.0",
  "document-features",
- "heapless 0.9.3",
+ "heapless 0.9.4",
  "xarxa-driver",
 ]
 

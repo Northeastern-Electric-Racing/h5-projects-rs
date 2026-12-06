@@ -17,6 +17,7 @@ mod bms;
 mod buttons;
 mod can;
 mod debug;
+mod dti;
 mod efuses;
 mod ethernet;
 mod faults;
@@ -88,24 +89,27 @@ async fn main(spawner: Spawner) -> ! {
     let p = embassy_stm32::init(config);
 
     // CAN
-    let (can_tx_half, can_rx_half) = can::init(CanPins {
-        can: p.FDCAN2,
-        rx: p.PB5,
-        tx: p.PB6,
-    });
+    let (can_tx_half, can_rx_half, outgoing_receiver, outgoing_sender, incoming_sender) =
+        can::init(CanPins {
+            can: p.FDCAN2,
+            rx: p.PB5,
+            tx: p.PB6,
+        });
+    let mut bootloader = boot_control::Bootloader::new(p.FLASH);
     spawner.spawn(
-        can_handler::can_tx(
-            can_tx_half,
-            can::OUTGOING.dyn_receiver(),
-            can::OUTGOING.dyn_sender(),
-        )
-        .expect("Failed to spawn ner_can::can_tx()."),
+        can_handler::can_tx(can_tx_half, outgoing_receiver, outgoing_sender)
+            .expect("Failed to spawn ner_can::can_tx()."),
     );
     spawner.spawn(
-        can_handler::can_rx(can_rx_half, can::INCOMING.dyn_sender())
+        can_handler::can_rx(can_rx_half, incoming_sender)
             .expect("Failed to spawn ner_can::can_rx()."),
     );
-    spawner.spawn(can_inbox_task().expect("Failed to spawn can::can_inbox_task()."));
+    // Confirm basic startup to prevent rollback on the next reset.
+    // Device initialization continues in application tasks.
+    bootloader
+        .confirm_boot()
+        .expect("Failed to confirm application startup");
+    spawner.spawn(can_inbox_task(bootloader).expect("Failed to spawn can::can_inbox_task()."));
 
     // Ethernet
     spawner.spawn(
@@ -224,7 +228,7 @@ async fn main(spawner: Spawner) -> ! {
         .expect("Failed to spawn shutdown::report_shutdown_task()."),
     );
 
-    // Peripherals (temp sensor)
+    // Peripherals
     spawner.spawn(
         peripherals::i2c_peripherals_task(I2C2Resources {
             i2c: p.I2C2,
@@ -234,7 +238,6 @@ async fn main(spawner: Spawner) -> ! {
         .expect("Failed to spawn peripherals::i2c_peripherals_task()."),
     );
 
-    // IMU
     spawner.spawn(
         peripherals::spi_peripherals_task(SPI2Resources {
             spi: p.SPI2,
@@ -246,6 +249,12 @@ async fn main(spawner: Spawner) -> ! {
             rx_dma: p.GPDMA1_CH3,
         })
         .expect("Failed to spawn peripherals::spi_peripherals_task()."),
+    );
+
+    // LFIU current + LV battery voltage
+    spawner.spawn(
+        peripherals::adc_peripherals_task()
+            .expect("Failed to spawn peripherals::adc_peripherals_task()."),
     );
 
     // RTDS

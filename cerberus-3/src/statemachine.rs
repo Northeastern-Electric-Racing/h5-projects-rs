@@ -1,31 +1,38 @@
-//! Handles tracking the car's functional state (`FuncState`: Ready, Pit, Reverse,
-//! Performance, Efficiency, Faulted) and the NERO dash menu position
-//! (`NeroMenu`), and arbitrates transitions between them.
+//! Tracks the car's functional state (`FuncState`) and NERO menu (`NeroMenu`).
+//! Other tasks request changes with the async helpers (`set_ready_state`,
+//! `set_fault_state`, `select_nero_index`, ...). `statemachine_task` applies them,
+//! enforces the transition rules, and sends CarState over CAN. Read the state with
+//! `get_func_state` or `get_active`.
 
-use crate::faults;
-use crate::pedals::{
-    get_accel_pressed, get_brake_pressed, get_launch_control_enabled, get_torque_limit,
-};
-use crate::rtds;
-use crate::shutdown::{self, BmsShutdownState};
+use crate::pedals::get_brake_pressed;
+use crate::pedals::get_launch_control_enabled;
+use crate::pedals::get_torque_limit;
+use crate::pedals::{get_accel_pressed, get_regen_limit};
+use crate::shutdown::BmsShutdownState;
+use crate::{bms, can, dti, faults, rtds, shutdown};
 use cangen::ToCanFrame;
+use core::cell::Cell;
 use defmt::{bitflags, debug, info, warn};
 use embassy_futures::select::{Either3, select3};
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::{Level, Output, Speed};
 use embassy_stm32::peripherals::PG15;
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, Instant, Timer};
-use uom::si::ratio::percent;
+use uom::si::electric_current::ampere;
+use uom::si::f32::Velocity;
+use uom::si::ratio::ratio;
+use uom::si::velocity::mile_per_hour;
 use variant_count::VariantCount;
 
 const STATE_TRANSITION_QUEUE_SIZE: usize = 4;
 const STATE_TRANSITION_ERROR_CLEAR_TIMEOUT: Duration = Duration::from_millis(3000);
 const SEND_NERO_TIMEOUT: Duration = Duration::from_millis(200);
 
-static STATE_MUTEX: Mutex<ThreadModeRawMutex, CerberusState> = Mutex::new(CerberusState::INIT);
+static STATE_MUTEX: Mutex<ThreadModeRawMutex, Cell<CerberusState>> =
+    Mutex::new(Cell::new(CerberusState::INIT));
 static TRANSITION_QUEUE: Channel<
     ThreadModeRawMutex,
     TransitionCommands,
@@ -122,10 +129,6 @@ fn get_traction_control() -> bool {
     false
 }
 
-fn get_mph() -> f32 {
-    0.0f32
-}
-
 // ---------------------------------------------------------------------------
 // END TEMP functions
 // ---------------------------------------------------------------------------
@@ -156,7 +159,7 @@ impl CerberusState {
 
         self.clear_error();
 
-        if get_accel_pressed() && new_state != FuncState::Faulted {
+        if get_accel_pressed() && !matches!(new_state, FuncState::Faulted | FuncState::Ready) {
             debug!("Accelerator should not be pressed when transitioning state");
             self.set_error(TransitionError::ACCEL_PRESSED);
             return Err(());
@@ -165,6 +168,7 @@ impl CerberusState {
         match new_state {
             FuncState::Ready => {
                 self.set_func_state(FuncState::Ready);
+                self.home_mode = true;
                 Ok(())
             }
             FuncState::Faulted => {
@@ -266,7 +270,7 @@ impl CerberusState {
                     return Err(());
                 }
 
-                if get_mph() >= 1.0f32 {
+                if dti::get_velocity().abs() >= Velocity::new::<mile_per_hour>(1.0) {
                     self.set_error(TransitionError::ENTER_GAMES_WHILE_MOVING);
                     return Err(());
                 }
@@ -288,7 +292,7 @@ impl CerberusState {
             TransitionCommands::DECREMENT => self.transition_nero_state(self.nero_menu.prev()),
             TransitionCommands::SELECT => self.select(),
             TransitionCommands::HOME => {
-                if get_mph() > 0.1f32 {
+                if dti::get_velocity().abs() >= Velocity::new::<mile_per_hour>(0.1) {
                     return Err(());
                 }
 
@@ -308,29 +312,28 @@ impl CerberusState {
         cangen::CarState::new()
             .with_home_mode(u8::from(self.home_mode))
             .with_nero_index(self.nero_menu as u8)
-            .with_car_speed(get_mph())
+            .with_car_speed(dti::get_velocity().get::<mile_per_hour>())
             .with_tsms(shutdown::get_shutdown_state() == BmsShutdownState::Closed)
-            .with_torque_limit_percentage(get_torque_limit().get::<percent>())
-            // Same expression as the C (`functional != F_REVERSE`). Verify against
-            // the CAN definition if the dash shows reverse inverted.
+            .with_torque_limit_percentage(get_torque_limit().get::<ratio>())
             .with_reverse(self.state != FuncState::Reverse)
             .with_launch_control(get_launch_control_enabled())
             .with_functional_state(self.state as u8)
             .with_traction_control(get_traction_control())
+            .with_regen_limit(get_regen_limit().get::<ampere>() as u16)
             .with_state_transition_error(self.transition_error.bits())
     }
 }
 
-pub(crate) async fn get_func_state() -> FuncState {
-    STATE_MUTEX.lock().await.state
+pub(crate) fn get_func_state() -> FuncState {
+    STATE_MUTEX.lock(|s| s.get().state)
 }
 
-pub(crate) async fn get_nero_menu() -> NeroMenu {
-    STATE_MUTEX.lock().await.nero_menu
+pub(crate) fn get_nero_menu() -> NeroMenu {
+    STATE_MUTEX.lock(|s| s.get().nero_menu)
 }
 
-pub(crate) async fn get_active() -> bool {
-    STATE_MUTEX.lock().await.state.is_active()
+pub(crate) fn get_active() -> bool {
+    STATE_MUTEX.lock(|s| s.get().state.is_active())
 }
 
 pub(crate) async fn increment_nero_index() {
@@ -390,10 +393,26 @@ pub async fn statemachine_task(mcu_pin: Peri<'static, PG15>) -> ! {
             Either3::Third(_) => {}
         }
 
+        if state.state.is_active()
+            && (shutdown::get_shutdown_state() == BmsShutdownState::Open
+                || !bms::get_precharge_state() && !cfg!(feature = "tsms_overide"))
+        {
+            if rtds::send(rtds::RtdsCommand::CancelRTDS).is_err() {
+                warn!("Failed to cancel RTDS");
+            }
+            let _ = state.transition_functional_state(FuncState::Ready);
+            state.home_mode = true;
+        }
+
+        if state.state == FuncState::Faulted
+            && !faults::critical_fault_active()
+            && !get_accel_pressed()
+        {
+            let _ = state.transition_functional_state(FuncState::Ready);
+        }
+
         faults::set_mcu_fault(&mut mcu_output, state.state == FuncState::Faulted);
-        *STATE_MUTEX.lock().await = state; // Copy the edited state into the readable mutex
-        crate::can::OUTGOING
-            .send(state.to_frame().to_can_frame())
-            .await;
+        STATE_MUTEX.lock(|s| s.set(state)); // Copy the edited state into the readable mutex
+        can::send_outgoing(state.to_frame().to_can_frame());
     }
 }
