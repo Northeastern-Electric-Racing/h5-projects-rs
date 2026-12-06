@@ -26,7 +26,7 @@ heapless.workspace = true
 panic-probe.workspace = true
 strum.workspace = true
 
-cangen = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "bump-odyssey-defs" }
+cangen.workspace = true
 can-handler.workspace = true
 nereth.workspace = true
 

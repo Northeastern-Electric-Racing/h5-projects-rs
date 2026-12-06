@@ -241,34 +241,28 @@ pub async fn adc_peripherals_task() -> ! {
         let lfiu_high = data.lfiu_high();
         let lv = data.lv_battery();
 
-        can::OUTGOING
-            .send(
+        can::send_outgoing(
                 cangen::LfiuLowCurrentAdcReadings::new()
                     .with_raw(lfiu_low.raw)
                     .with_voltage(lfiu_low.voltage.get::<volt>())
                     .with_current(lfiu_low.current.get::<ampere>())
                     .to_can_frame(),
-            )
-            .await;
+            );
 
-        can::OUTGOING
-            .send(
+        can::send_outgoing(
                 cangen::LfiuHighCurrentAdcReadings::new()
                     .with_raw(lfiu_high.raw)
                     .with_voltage(lfiu_high.voltage.get::<volt>())
                     .with_current(lfiu_high.current.get::<ampere>())
                     .to_can_frame(),
-            )
-            .await;
+            );
 
-        can::OUTGOING
-            .send(
+        can::send_outgoing(
                 cangen::LvVoltage::new()
                     .with_ADC(lv.raw)
                     .with_Voltage(lv.voltage.get::<volt>())
                     .to_can_frame(),
-            )
-            .await;
+            );
 
         // A raw count of 0 means the mux hasn't completed a sweep yet, not a dead battery.
         if lv.raw != 0 && lv.voltage < lv_threshold {

@@ -146,7 +146,6 @@ impl AllFaults {
             .with_PRECHARGE_FLOATING_FAULT(self.get_fault(Fault::PRECHARGE_FLOATING_FAULT))
             .with_EFUSE_FAULT(self.get_fault(Fault::EFUSE_FAULT))
             .with_ETHERNET_FAULT(self.get_fault(Fault::ETHERNET_FAULT))
-            .to_can_frame()
     }
 
     pub fn reset_expired_faults(&mut self) {
