@@ -22,7 +22,7 @@ mod can;
 
 use can::CanHandler;
 
-/// CAN IDs and bitrate for the ECU selected by BOOTLOADER_ECU.
+/// CAN IDs for the ECU selected by BOOTLOADER_ECU.
 mod ecu {
     include!(concat!(env!("OUT_DIR"), "/ecu_can.rs"));
 }
