@@ -226,8 +226,9 @@ dependencies = [
 [[package]]
 name = "boot-control"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#e98b8c6ba4e2ca389e843b8aa9eb9a36be245606"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=boot-control%2Fmulti-chip-support#35d7f8cc61997e022069f2df6eaf7d8844ddb7f6"
 dependencies = [
+ "can-bootloader-config",
  "cortex-m",
  "embassy-boot",
  "embassy-stm32",
@@ -249,7 +250,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 [[package]]
 name = "can-bootloader-config"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#e98b8c6ba4e2ca389e843b8aa9eb9a36be245606"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=boot-control%2Fmulti-chip-support#35d7f8cc61997e022069f2df6eaf7d8844ddb7f6"
 dependencies = [
  "serde_json",
 ]
@@ -270,7 +271,7 @@ dependencies = [
 [[package]]
 name = "can-handler"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#e98b8c6ba4e2ca389e843b8aa9eb9a36be245606"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=boot-control%2Fmulti-chip-support#35d7f8cc61997e022069f2df6eaf7d8844ddb7f6"
 dependencies = [
  "defmt 1.2.0",
  "defmt-monitor",

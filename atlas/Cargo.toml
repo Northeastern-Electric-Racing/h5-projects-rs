@@ -20,7 +20,7 @@ embedded-can.workspace = true
 panic-probe.workspace = true
 
 [build-dependencies]
-can-bootloader-config = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop" }
+can-bootloader-config = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "boot-control/multi-chip-support" }
 
 [lints]
 workspace = true

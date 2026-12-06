@@ -7,8 +7,6 @@ use embassy_stm32::can::filter::{ExtendedFilterSlot, StandardFilterSlot};
 use embassy_stm32::can::{Can, CanConfigurator, IT0InterruptHandler, IT1InterruptHandler};
 use embedded_can::Id;
 
-use crate::ecu::CAN_LINE_BITRATE;
-
 use embassy_stm32::pac::FDCAN2 as CAN_REGS;
 use embassy_stm32::peripherals::FDCAN2 as CanPeripheral;
 #[cfg(any(ecu = "vcu", ecu = "msb_front", ecu = "msb_back"))]
@@ -57,7 +55,7 @@ impl CanHandler {
         let config = &mut ner_can.can_configurator;
         // Keep ACKs pending for retry until transmission succeeds or flush times out.
         config.set_config(config.config().set_automatic_retransmit(true));
-        config.set_bitrate(CAN_LINE_BITRATE);
+        config.set_bitrate(500_000);
 
         // Keep the controller together so shutdown can return it to configuration mode.
         Self {

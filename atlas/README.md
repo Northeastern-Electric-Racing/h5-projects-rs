@@ -2,8 +2,8 @@
 
 CAN bootloader with per-ECU configuration, firmware verification, and software
 swap/rollback. All ECU builds use one bootloader implementation and memory layout.
-CAN IDs, frame formats, and bitrate come from Odyssey-Definitions’ `can-bootloader/ecus.json`
-at build time. Runtime bitrate changes are not supported.
+CAN IDs and frame formats come from Odyssey-Definitions’ `can-bootloader/ecus.json`
+at build time.
 
 ## Build and flash
 
