@@ -55,7 +55,6 @@ impl CanHandler {
         let config = &mut ner_can.can_configurator;
         // Keep ACKs pending for retry until transmission succeeds or flush times out.
         config.set_config(config.config().set_automatic_retransmit(true));
-        config.set_bitrate(500_000);
 
         // Keep the controller together so shutdown can return it to configuration mode.
         Self {
