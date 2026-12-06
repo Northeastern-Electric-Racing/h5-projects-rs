@@ -54,7 +54,7 @@ mod state {
         }
     }
 
-    /// If ShortChargeUp at minimum current hits MAX_CHARGE_VOLT within this long of entering, the cells basically can't take more charge at that current. 
+    /// If ShortChargeUp at minimum current hits MAX_CHARGE_VOLT within this long of entering, the cells basically can't take more charge at that current.
     /// So we can transition to done state!
     const SATURATION_WINDOW: Duration = Duration::from_secs(10);
     /// How long the `ShortCharge` should run before checking if it should step down voltage again.
@@ -127,7 +127,7 @@ mod state {
                     BalancingKind::NoCurrent => match *self {
                         Self::LongChargeUp => Self::ShortChargeUp(SHORT_CHARGE_START_CURRENT),
                         Self::ShortChargeUp(_) => *self,
-                    }
+                    },
                     BalancingKind::Current(_) => *self,
                 },
                 _ => *self,
@@ -310,12 +310,20 @@ mod state {
     impl Settle {
         /// Creates a new `Settle`.
         fn new() -> Self {
-            Self { deadline: Deadline::expire_in(SETTLE_DURATION), were_balancing: false, charger_saturated: false }
+            Self {
+                deadline: Deadline::expire_in(SETTLE_DURATION),
+                were_balancing: false,
+                charger_saturated: false,
+            }
         }
 
         /// Creates a new `Settle` with `were_balancing` = true.
         fn new_from_balancing() -> Self {
-            Self { deadline: Deadline::expire_in(SETTLE_DURATION), were_balancing: true, charger_saturated: false }
+            Self {
+                deadline: Deadline::expire_in(SETTLE_DURATION),
+                were_balancing: true,
+                charger_saturated: false,
+            }
         }
 
         /// Creates a new `Settle` from a `ShortChargeUp`.
@@ -325,7 +333,11 @@ mod state {
             // done with charging (since there is no more room to collect more voltage).
             let saturated = (short_charge_up.entered_at.elapsed() <= SATURATION_WINDOW) && (short_charge_up.current <= SHORT_CHARGE_CURRENT_STEP);
 
-            Self { deadline: Deadline::expire_in(SETTLE_DURATION), were_balancing: false, charger_saturated: saturated }
+            Self {
+                deadline: Deadline::expire_in(SETTLE_DURATION),
+                were_balancing: false,
+                charger_saturated: saturated,
+            }
         }
     }
 

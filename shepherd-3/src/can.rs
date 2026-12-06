@@ -86,7 +86,7 @@ pub async fn can_inbox_task() -> ! {
                 }
                 defmt_monitor::monitor!("RxDebug/received", desc = "", "{}", "ErpmDutyInputVoltageStatus");
             },
-            Some(Msg::ShepherdBmsPwmPercent(pwm)) => { 
+            Some(Msg::ShepherdBmsPwmPercent(pwm)) => {
                 charging::update_pwm_duty_cycle(&pwm);
                 defmt_monitor::monitor!("RxDebug/received", desc = "", "{}", "ShepherdBmsPwmPercent");
             },
