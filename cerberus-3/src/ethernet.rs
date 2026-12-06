@@ -4,6 +4,7 @@
 //! Once the subscriptions are live, it spawns `incoming_task` to handle
 //! received messages, so slow handling never delays publishing.
 
+use crate::{faults, faults::Fault};
 use defmt::debug;
 use embassy_executor::Spawner;
 use embassy_stm32::gpio::{Level, Output, Speed};
@@ -12,7 +13,6 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::Timer;
 use nereth::{NerEth, publishers, subscribers};
-use crate::{faults, faults::Fault};
 
 const ID: u8 = 4;
 
