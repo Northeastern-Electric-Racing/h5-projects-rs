@@ -34,7 +34,7 @@ lsm6dsv16x-ner.workspace = true
 
 num-traits = { version = "0.2", default-features = false, features = ["libm"] }
 variant_count.workspace = true
-embedded-sht3x = "0.2.0"
+embedded-sht3x = { version = "0.2.0", features = ["async"] }
 uom.workspace = true
 
 [lints.rust]

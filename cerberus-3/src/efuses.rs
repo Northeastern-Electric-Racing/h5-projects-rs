@@ -1,10 +1,8 @@
-//! Handles all functions related to efuses. <br>
-//! Auto efuses use function pointers and evaluates conditions every loop.
-//! The status of an efuse can be polled by calling is_enabled, or is_faulted.
-//! The efuse condition can also be updated using update_control_state
-//! via Efuses::send_command (by CAN through cansend or Argos).
+//! Each eFuse is On, Off or Auto. Auto eFuses switch on predicates evaluated every
+//! 100 ms, such as cooling temperatures. Change a mode with
+//! `efuses::send_command(id, state)`, which CAN does for the `<Name>EfuseState`
+//! messages. `efuse_task` sends each eFuse's state and current over CAN.
 
-use crate::faults::{self, Fault};
 use cangen::ToCanFrame;
 use defmt::debug;
 use embassy_stm32::can::Frame;
@@ -12,11 +10,13 @@ use embassy_stm32::gpio::{Input, Level, Output, Pull, Speed};
 use embassy_stm32::{Peri, peripherals};
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
+use uom::si::thermodynamic_temperature::degree_celsius;
 use variant_count::VariantCount;
 
 use crate::adc::{self, AdcMuxData};
-use crate::{can, pedals};
+use crate::faults::Fault;
+use crate::{bms, can, dti, faults, pedals};
 
 const V_REF: f32 = 3.3;
 const MAX_TWELVE_BIT_RESOLUTION: u16 = 4095;
@@ -26,8 +26,8 @@ const MAX_TWELVE_BIT_RESOLUTION: u16 = 4095;
 #[repr(u8)]
 pub enum EfuseControlState {
     EfuseOn = 0,   // Hard set on
-    EfuseAuto = 1, // Hard set off
-    EfuseOff = 2,  // Turns on and off under a specific predicate condition
+    EfuseAuto = 1, // Turns on and off under a specific predicate condition
+    EfuseOff = 2,  // Hard set off
 }
 
 impl TryFrom<u8> for EfuseControlState {
@@ -85,6 +85,8 @@ pub struct Efuse {
     control_state: EfuseControlState,
     auto_on_predicate: Option<AutoPredicate>,
     auto_off_predicate: Option<AutoPredicate>,
+    min_switch_interval: Option<Duration>,
+    last_auto_switch: Option<Instant>,
     to_frame: fn(&EfuseTelemetry) -> Frame,
 }
 
@@ -201,6 +203,10 @@ pub struct EfusePins {
 const ER_PULL: Pull = Pull::Up;
 const EN_SPEED: Speed = Speed::Low;
 
+const COOLING_ON_TEMP: f32 = 45.0;
+const COOLING_OFF_TEMP: f32 = 40.0;
+const PUMP_SWITCH_INTERVAL: Duration = Duration::from_secs(5);
+
 impl Efuse {
     pub fn new(
         efuse_id: EfuseId,
@@ -220,7 +226,54 @@ impl Efuse {
             control_state: default_state,
             auto_on_predicate,
             auto_off_predicate,
+            min_switch_interval: None,
+            last_auto_switch: None,
             to_frame,
+        }
+    }
+
+    fn with_min_switch_interval(mut self, interval: Duration) -> Self {
+        self.min_switch_interval = Some(interval);
+        self
+    }
+
+    fn evaluate(auto_mode_predicate: &Option<AutoPredicate>) -> bool {
+        if let Some(auto_mode_predicate) = auto_mode_predicate {
+            match auto_mode_predicate.operation {
+                PredicateOperation::LESS => {
+                    (auto_mode_predicate.value1)() < (auto_mode_predicate.value2)()
+                }
+                PredicateOperation::GREATER => {
+                    (auto_mode_predicate.value1)() > (auto_mode_predicate.value2)()
+                }
+                PredicateOperation::GREQ => {
+                    (auto_mode_predicate.value1)() >= (auto_mode_predicate.value2)()
+                }
+                PredicateOperation::LEQ => {
+                    (auto_mode_predicate.value1)() <= (auto_mode_predicate.value2)()
+                }
+                PredicateOperation::EQ => {
+                    (auto_mode_predicate.value1)() == (auto_mode_predicate.value2)()
+                }
+            }
+        } else {
+            false
+        }
+    }
+
+    fn auto_set(&mut self) {
+        if let (Some(interval), Some(last)) = (self.min_switch_interval, self.last_auto_switch)
+            && last.elapsed() < interval
+        {
+            return;
+        }
+
+        if Self::evaluate(&self.auto_on_predicate) {
+            self.enable();
+            self.last_auto_switch = Some(Instant::now());
+        } else if Self::evaluate(&self.auto_off_predicate) {
+            self.disable();
+            self.last_auto_switch = Some(Instant::now());
         }
     }
 
@@ -279,9 +332,17 @@ impl Efuse {
                 Output::new(pins.radfan_en, Level::Low, EN_SPEED),
                 Input::new(pins.radfan_er, ER_PULL),
                 56.0,
-                EfuseControlState::EfuseOff,
-                None,
-                None,
+                EfuseControlState::EfuseAuto,
+                Some(AutoPredicate {
+                    value1: || dti::get_motor_temp().get::<degree_celsius>(),
+                    value2: || COOLING_ON_TEMP,
+                    operation: PredicateOperation::GREQ,
+                }),
+                Some(AutoPredicate {
+                    value1: || dti::get_motor_temp().get::<degree_celsius>(),
+                    value2: || COOLING_OFF_TEMP,
+                    operation: PredicateOperation::LEQ,
+                }),
                 frame_for::<cangen::RadfanEfuse>,
             ),
             Efuse::new(
@@ -289,9 +350,17 @@ impl Efuse {
                 Output::new(pins.fanbatt_en, Level::Low, EN_SPEED),
                 Input::new(pins.fanbatt_er, ER_PULL),
                 27.0,
-                EfuseControlState::EfuseOff,
-                None,
-                None,
+                EfuseControlState::EfuseAuto,
+                Some(AutoPredicate {
+                    value1: || bms::get_battery_box_temp().get::<degree_celsius>(),
+                    value2: || COOLING_ON_TEMP,
+                    operation: PredicateOperation::GREQ,
+                }),
+                Some(AutoPredicate {
+                    value1: || bms::get_battery_box_temp().get::<degree_celsius>(),
+                    value2: || COOLING_OFF_TEMP,
+                    operation: PredicateOperation::LEQ,
+                }),
                 frame_for::<cangen::FanbattEfuse>,
             ),
             Efuse::new(
@@ -299,21 +368,45 @@ impl Efuse {
                 Output::new(pins.pump1_en, Level::Low, EN_SPEED),
                 Input::new(pins.pump1_er, ER_PULL),
                 47.0,
-                EfuseControlState::EfuseOff,
-                None,
-                None,
+                EfuseControlState::EfuseAuto,
+                Some(AutoPredicate {
+                    value1: || dti::get_controller_temp().get::<degree_celsius>(),
+                    value2: || COOLING_ON_TEMP,
+                    operation: PredicateOperation::GREQ,
+                }),
+                Some(AutoPredicate {
+                    value1: || dti::get_controller_temp().get::<degree_celsius>(),
+                    value2: || COOLING_OFF_TEMP,
+                    operation: PredicateOperation::LEQ,
+                }),
                 frame_for::<cangen::PumponeEfuse>,
-            ),
+            )
+            .with_min_switch_interval(PUMP_SWITCH_INTERVAL),
             Efuse::new(
                 EfuseId::EfusePump2,
                 Output::new(pins.pump2_en, Level::Low, EN_SPEED),
                 Input::new(pins.pump2_er, ER_PULL),
                 47.0,
-                EfuseControlState::EfuseOff,
-                None,
-                None,
+                EfuseControlState::EfuseAuto,
+                Some(AutoPredicate {
+                    value1: || {
+                        if !faults::fault_active(Fault::MOTOR_TEMP_SENSOR_FAULT) {
+                            dti::get_motor_temp().get::<degree_celsius>()
+                        } else {
+                            0.0
+                        }
+                    },
+                    value2: || COOLING_ON_TEMP,
+                    operation: PredicateOperation::GREQ,
+                }),
+                Some(AutoPredicate {
+                    value1: || dti::get_motor_temp().get::<degree_celsius>(),
+                    value2: || COOLING_OFF_TEMP,
+                    operation: PredicateOperation::LEQ,
+                }),
                 frame_for::<cangen::PumptwoEfuse>,
-            ),
+            )
+            .with_min_switch_interval(PUMP_SWITCH_INTERVAL),
             Efuse::new(
                 EfuseId::EfuseBattbox,
                 Output::new(pins.battbox_en, Level::High, EN_SPEED),
@@ -341,19 +434,20 @@ impl Efuse {
                 Output::new(pins.spare_en, Level::Low, EN_SPEED),
                 Input::new(pins.spare_er, ER_PULL),
                 0.0,
-                EfuseControlState::EfuseOff,
+                EfuseControlState::EfuseAuto,
                 Some(AutoPredicate {
-                    value1: || 0.0,
-                    value2: || 0.0,
-                    operation: PredicateOperation::EQ,
+                    value1: || dti::get_controller_temp().get::<degree_celsius>(),
+                    value2: || COOLING_ON_TEMP,
+                    operation: PredicateOperation::GREQ,
                 }),
                 Some(AutoPredicate {
-                    value1: || 0.0,
-                    value2: || 0.0,
-                    operation: PredicateOperation::EQ,
+                    value1: || dti::get_controller_temp().get::<degree_celsius>(),
+                    value2: || COOLING_OFF_TEMP,
+                    operation: PredicateOperation::LEQ,
                 }),
                 frame_for::<cangen::SpareEfuse>,
-            ),
+            )
+            .with_min_switch_interval(PUMP_SWITCH_INTERVAL),
         ]
     }
 
@@ -426,62 +520,9 @@ pub async fn efuse_task(pins: EfusePins) {
         }
         for efuse in &mut efuses {
             match efuse.get_control_state() {
-                EfuseControlState::EfuseOff => efuse.disable(),
                 EfuseControlState::EfuseOn => efuse.enable(),
-
-                EfuseControlState::EfuseAuto => {
-                    let turn_on = match &efuse.auto_on_predicate {
-                        Some(auto_mode_predicate) => match auto_mode_predicate.operation {
-                            PredicateOperation::LESS => {
-                                (auto_mode_predicate.value1)() < (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::GREATER => {
-                                (auto_mode_predicate.value1)() > (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::GREQ => {
-                                (auto_mode_predicate.value1)() >= (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::LEQ => {
-                                (auto_mode_predicate.value1)() <= (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::EQ => {
-                                (auto_mode_predicate.value1)() == (auto_mode_predicate.value2)()
-                            }
-                        },
-                        None => true,
-                    };
-
-                    let turn_off = match &efuse.auto_off_predicate {
-                        Some(auto_mode_predicate) => match auto_mode_predicate.operation {
-                            PredicateOperation::LESS => {
-                                (auto_mode_predicate.value1)() < (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::GREATER => {
-                                (auto_mode_predicate.value1)() > (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::GREQ => {
-                                (auto_mode_predicate.value1)() >= (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::LEQ => {
-                                (auto_mode_predicate.value1)() <= (auto_mode_predicate.value2)()
-                            }
-                            PredicateOperation::EQ => {
-                                (auto_mode_predicate.value1)() == (auto_mode_predicate.value2)()
-                            }
-                        },
-                        None => true,
-                    };
-
-                    if turn_off {
-                        efuse.disable();
-                    } else if turn_on {
-                        efuse.enable();
-                    }
-
-                    if efuse.is_faulted() {
-                        faults::trigger_fault(Fault::EFUSE_FAULT);
-                    }
-                }
+                EfuseControlState::EfuseAuto => efuse.auto_set(),
+                EfuseControlState::EfuseOff => efuse.disable(),
             }
         }
 
@@ -489,8 +530,29 @@ pub async fn efuse_task(pins: EfusePins) {
 
         // send out CAN message for each EFUSE
         for efuse in &efuses {
-            can::OUTGOING.send(efuse.to_frame(&adc)).await;
+            can::send_outgoing(efuse.to_frame(&adc));
         }
+
+        can::send_outgoing(
+            cangen::DtiMotorTempAsReportedByVcu::new()
+                .with_temp(dti::get_motor_temp().get::<degree_celsius>())
+                .to_can_frame(),
+        );
+        can::send_outgoing(
+            cangen::DtiControllerTempAsReportedByVcu::new()
+                .with_temp(dti::get_controller_temp().get::<degree_celsius>())
+                .to_can_frame(),
+        );
+        can::send_outgoing(
+            cangen::BmsBattboxTempAsReportedByVcu::new()
+                .with_temp(bms::get_battery_box_temp().get::<degree_celsius>())
+                .to_can_frame(),
+        );
+        can::send_outgoing(
+            cangen::BrakeStateAsReportedByVcu::new()
+                .with_brake_state(pedals::get_brake_pressed())
+                .to_can_frame(),
+        );
 
         Timer::after(EFUSE_PERIOD).await;
     }

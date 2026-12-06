@@ -1,6 +1,6 @@
-//! ADC sampling and analog multiplexer handling.
-//!
-//! For mux'd inputs, SELx=HIGH selects the A input and SELx=LOW the B input.
+//! `adc1_task` sweeps ADC1 and flips the analog mux SEL lines each pass
+//! (SELx high selects the A input, low the B input) to read eFuse current sense.
+//! Call `adc::data().await` for a snapshot of the latest readings.
 
 use embassy_stm32::adc::{Adc, AdcChannel, Clock, Config, Prescaler, Resolution, SampleTime};
 use embassy_stm32::gpio::{Level, Output, Speed};

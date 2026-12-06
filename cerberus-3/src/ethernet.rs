@@ -1,4 +1,6 @@
-//! Initializes the ethernet peripheral and handles outgoing packets.
+//! Brings up Ethernet and publishes over MQTT. Queue a value with
+//! `ethernet::try_publish(topic, values)`. It never blocks and returns false if
+//! the queue is full.
 
 use embassy_executor::Spawner;
 use embassy_stm32::gpio::{Level, Output, Speed};

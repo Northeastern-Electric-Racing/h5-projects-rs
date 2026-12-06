@@ -1,5 +1,5 @@
-//! Monitors the lightning CAN bus for pulses,
-//! and queues a fault if no pulses are received for 4 seconds.
+//! `can.rs` calls `lightning_handle_pulse_message` on each Lightning board pulse.
+//! The monitor raises `LIGHTNING_CAN_MONITOR_FAULT` while no pulse arrives for 4 s.
 
 use crate::faults::{self, Fault};
 use embassy_futures::select::{Either, select};

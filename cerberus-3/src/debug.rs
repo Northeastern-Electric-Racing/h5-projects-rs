@@ -1,4 +1,5 @@
-//! Handles the debug LEDs and user button.
+//! Drives the debug LEDs and the onboard user button, plus an optional executor
+//! latency canary (`latency` feature).
 
 use defmt::{info, warn};
 use embassy_futures::select::{Either, select};

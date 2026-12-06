@@ -1,7 +1,7 @@
-//! Handles the pedal sensors and drive locks.
-//! Also contains the drive mode dispatcher that
-//! determines how to handle the torque and regen
-//! values based on the current drive mode.
+//! `pedals_task` samples the APPS and brake sensors every 10 ms. It applies drive
+//! locks (sensor faults, BSPD prefault, precharge) and, when unlocked, sends torque
+//! or regen to the DTI based on the current `FuncState`. It also owns the torque
+//! limit, regen limit and launch control settings.
 
 use crate::bms;
 use crate::can;
@@ -9,23 +9,24 @@ use crate::dti;
 use crate::statemachine;
 use crate::statemachine::FuncState;
 use cangen::ToCanFrame;
+use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, Ordering};
 use defmt::debug;
 use embassy_stm32::adc::{Adc, AdcChannel, Clock, Config, Prescaler, Resolution};
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
-use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, Instant, Ticker};
+use uom::ConstZero;
 use uom::si::electric_current::ampere;
 use uom::si::f32::{ElectricCurrent, Ratio, Torque};
 use uom::si::ratio::{percent, ratio};
-use uom::si::torque::newton_meter;
 
 // ---------------------------------------------------------------------------
 // TEMP functions, replace later
 // ---------------------------------------------------------------------------
 
 fn get_traction_control() -> f32 {
-    0.0
+    1.0
 }
 
 fn tc_process() {}
@@ -283,6 +284,7 @@ mod locks {
 pub(crate) mod analog {
     use crate::pedals::constants::*;
     use embassy_stm32::{Peri, bind_interrupts, peripherals};
+    use uom::ConstZero;
     use uom::si::electric_potential::volt;
     use uom::si::f32::{ElectricPotential, Pressure, Ratio};
     use uom::si::pressure::psi;
@@ -330,7 +332,7 @@ pub(crate) mod analog {
         }
         let val = (value - min) / (max - min);
         if value < min || val < Ratio::new::<ratio>(0.05) {
-            return Ratio::new::<ratio>(0.0);
+            return Ratio::ZERO;
         }
         val
     }
@@ -392,7 +394,7 @@ pub(crate) mod analog {
             let accel1_r = fraction_from_voltage(accel1_v, MIN_APPS1_VOLTS, MAX_APPS1_VOLTS);
             let accel2_r = fraction_from_voltage(accel2_v, MIN_APPS2_VOLTS, MAX_APPS2_VOLTS);
 
-            let zero = ElectricPotential::new::<volt>(0.0);
+            let zero = ElectricPotential::ZERO;
             let brake1_r = fraction_from_voltage(brake1_v, zero, MAX_VOLTS_UNSCALED);
             let brake2_r = fraction_from_voltage(brake2_v, zero, MAX_VOLTS_UNSCALED);
 
@@ -419,10 +421,10 @@ mod drive_modes {
     };
     use crate::pedals::{get_launch_control, get_regen_limit, get_traction_control};
     use crate::statemachine::FuncState;
-    use core::marker::PhantomData;
     use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
     use embassy_time::Instant;
     use num_traits::float::Float;
+    use uom::ConstZero;
     use uom::si::f32::{ElectricCurrent, Ratio, Time, Torque, Velocity};
     use uom::si::ratio::ratio;
     use uom::si::time::millisecond;
@@ -448,16 +450,8 @@ mod drive_modes {
         pub(super) const INIT: State = State {
             torque_accumulator: [0; TORQUE_ACCUMULATOR_SIZE],
             torque_index: 0,
-            prev_velocity: Velocity {
-                dimension: PhantomData,
-                units: PhantomData,
-                value: 0.0,
-            },
-            prev_accel: Ratio {
-                dimension: PhantomData,
-                units: PhantomData,
-                value: 0.0,
-            },
+            prev_velocity: Velocity::ZERO,
+            prev_accel: Ratio::ZERO,
             prev_time: None,
         };
 
@@ -470,11 +464,11 @@ mod drive_modes {
             0.0
         }
 
-        async fn linear_accel_to_torque(&self, accel: Ratio) {
-            dti::set_torque(MAX_TORQUE * self.clamp_accel(accel) * get_traction_control()).await
+        fn linear_accel_to_torque(&self, accel: Ratio) {
+            dti::set_torque(MAX_TORQUE * self.clamp_accel(accel) * get_traction_control())
         }
 
-        async fn power_regression_accel_to_torque(&self, accel: Ratio) {
+        fn power_regression_accel_to_torque(&self, accel: Ratio) {
             // Constants come from power-regression fit model through (0,0), (20, 10) and (100, 100)
             dti::set_torque(
                 MAX_TORQUE
@@ -482,10 +476,9 @@ mod drive_modes {
                     * self.clamp_accel(accel).powf(1.43068)
                     * get_traction_control(),
             )
-            .await
         }
 
-        async fn accel_pedal_regen_torque(&self, accel: Ratio) {
+        fn accel_pedal_regen_torque(&self, accel: Ratio) {
             let coefficient = get_traction_control() * (accel - ACCELERATION_THRESHOLD)
                 / (Ratio::new::<ratio>(1.0) - ACCELERATION_THRESHOLD);
 
@@ -493,11 +486,10 @@ mod drive_modes {
                 coefficient.min(Ratio::new::<ratio>(1.0)).get::<ratio>()
                     * (TORQUE_LIMIT_PERCENTAGE.load(Ordering::Relaxed) as f32 / 100.0)
                     * MAX_TORQUE,
-            )
-            .await;
+            );
         }
 
-        async fn accel_pedal_regen_braking(&self, accel: Ratio, regen_limit: ElectricCurrent) {
+        fn accel_pedal_regen_braking(&self, accel: Ratio, regen_limit: ElectricCurrent) {
             let mut regen_current = ((regen_limit - MIN_REGEN) / REGEN_THRESHOLD)
                 * (REGEN_THRESHOLD - accel)
                 + MIN_REGEN;
@@ -506,7 +498,7 @@ mod drive_modes {
                 regen_current = regen_limit;
             }
 
-            dti::set_regen(regen_current).await;
+            dti::set_regen(regen_current);
         }
 
         fn derate_torque(&mut self, vel: Velocity, accel: Ratio) -> Torque {
@@ -531,7 +523,7 @@ mod drive_modes {
             Torque::new::<newton_meter>(average / (TORQUE_ACCUMULATOR_SIZE as f32))
         }
 
-        async fn launch_control(&mut self, vel: Velocity, accel: Ratio) {
+        fn launch_control(&mut self, vel: Velocity, accel: Ratio) {
             let Some(prev) = self.prev_time else {
                 self.prev_time = Some(Instant::now());
                 self.prev_velocity = vel;
@@ -546,64 +538,62 @@ mod drive_modes {
                 DELTA_ACCELERATION_MAX * Time::new::<millisecond>(delta_time.as_millis() as f32);
 
             if vel < MAX_LIMITING_SPEED && delta_vel > ceil_delta_vel {
-                self.linear_accel_to_torque(self.prev_accel / 2.0).await;
+                self.linear_accel_to_torque(self.prev_accel / 2.0);
             } else {
-                self.linear_accel_to_torque(accel).await;
+                self.linear_accel_to_torque(accel);
             }
             self.prev_accel = accel;
             self.prev_time = Some(Instant::now());
             self.prev_velocity = vel;
         }
 
-        async fn handle_performance(&mut self, vel: Velocity, accel: Ratio) {
+        fn handle_performance(&mut self, vel: Velocity, accel: Ratio) {
             if accel > ACCELERATION_THRESHOLD {
                 if get_launch_control() {
                     self.launch_control(
                         vel,
                         (accel - Ratio::new::<ratio>(0.25)) / Ratio::new::<ratio>(0.75),
-                    )
-                    .await;
+                    );
                 } else {
-                    self.linear_accel_to_torque(accel).await;
+                    self.linear_accel_to_torque(accel);
                 }
             } else if vel > Velocity::new::<kilometer_per_hour>(5.0) && accel <= REGEN_THRESHOLD {
-                self.accel_pedal_regen_braking(accel, get_regen_limit(FuncState::Performance))
-                    .await;
+                self.accel_pedal_regen_braking(accel, get_regen_limit());
             } else {
-                dti::set_torque(Torque::new::<newton_meter>(0.0)).await;
+                dti::set_torque(Torque::ZERO);
             }
         }
 
-        async fn handle_endurance(&self, vel: Velocity, accel: Ratio) {
+        fn handle_endurance(&self, vel: Velocity, accel: Ratio) {
             if accel > ACCELERATION_THRESHOLD {
-                self.accel_pedal_regen_torque(accel).await;
+                self.accel_pedal_regen_torque(accel);
             } else if vel > Velocity::new::<kilometer_per_hour>(5.0) && accel <= REGEN_THRESHOLD {
-                self.accel_pedal_regen_braking(accel, get_regen_limit(FuncState::Efficiency))
-                    .await;
+                self.accel_pedal_regen_braking(accel, get_regen_limit());
             } else {
-                dti::set_torque(Torque::new::<newton_meter>(0.0)).await;
+                dti::set_torque(Torque::ZERO);
             }
         }
 
-        pub(super) async fn handle_drive_mode(
+        pub(super) fn handle_drive_mode(
             &mut self,
             vel: Velocity,
             accel: Ratio,
             func_state: FuncState,
         ) {
             match func_state {
-                FuncState::Ready => dti::set_torque(Torque::new::<newton_meter>(0.0)).await,
-                FuncState::Pit => dti::set_torque(self.derate_torque(vel, accel)).await,
-                FuncState::Reverse => dti::set_torque(-self.derate_torque(vel.abs(), accel)).await,
-                FuncState::Performance => self.handle_performance(vel, accel).await,
-                FuncState::Efficiency => self.handle_endurance(vel, accel).await,
-                FuncState::Faulted => dti::set_torque(Torque::new::<newton_meter>(0.0)).await,
+                FuncState::Ready => dti::set_torque(Torque::ZERO),
+                FuncState::Pit => dti::set_torque(self.derate_torque(vel.abs(), accel)),
+                FuncState::Reverse => dti::set_torque(-self.derate_torque(vel.abs(), accel)),
+                FuncState::Performance => self.handle_performance(vel, accel),
+                FuncState::Efficiency => self.handle_endurance(vel, accel),
+                FuncState::Faulted => dti::set_torque(Torque::ZERO),
             }
         }
     }
 }
 
-static LOCK_MUTEX: Mutex<ThreadModeRawMutex, locks::State> = Mutex::new(locks::State::INIT);
+static LOCK_MUTEX: Mutex<ThreadModeRawMutex, Cell<locks::State>> =
+    Mutex::new(Cell::new(locks::State::INIT));
 
 static BRAKE_PRESSED: AtomicBool = AtomicBool::new(false);
 static ACCEL_PRESSED: AtomicBool = AtomicBool::new(false);
@@ -658,48 +648,42 @@ pub fn toggle_launch_control() {
     );
 }
 
-pub fn get_regen_limit(func_state: FuncState) -> ElectricCurrent {
-    if func_state == FuncState::Performance {
+pub fn get_regen_limit() -> ElectricCurrent {
+    if statemachine::get_func_state() == FuncState::Performance {
         return ElectricCurrent::new::<ampere>(
             drive_modes::REGEN_LIMIT_CURRENT_PERFORMANCE.load(Ordering::Relaxed) as f32,
         );
-    } else if func_state == FuncState::Efficiency {
+    } else if statemachine::get_func_state() == FuncState::Efficiency {
         return ElectricCurrent::new::<ampere>(
             drive_modes::REGEN_LIMIT_CURRENT_ENDURANCE.load(Ordering::Relaxed) as f32,
         );
     }
-    ElectricCurrent::new::<ampere>(0.0)
+    ElectricCurrent::ZERO
 }
 
-pub fn set_regen_limit(func_state: FuncState, limit: ElectricCurrent) {
+pub fn set_regen_limit(limit: ElectricCurrent) {
     let mut limit_clamped = limit;
     if limit > constants::MAX_REGEN {
         limit_clamped = constants::MAX_REGEN;
     } else if limit.is_sign_negative() {
-        limit_clamped = ElectricCurrent::new::<ampere>(0.0);
+        limit_clamped = ElectricCurrent::ZERO;
     }
 
-    if func_state == FuncState::Performance {
+    if statemachine::get_func_state() == FuncState::Performance {
         drive_modes::REGEN_LIMIT_CURRENT_PERFORMANCE
             .store(limit_clamped.get::<ampere>() as u16, Ordering::Relaxed)
-    } else if func_state == FuncState::Efficiency {
+    } else if statemachine::get_func_state() == FuncState::Efficiency {
         drive_modes::REGEN_LIMIT_CURRENT_ENDURANCE
             .store(limit_clamped.get::<ampere>() as u16, Ordering::Relaxed)
     }
 }
 
-pub fn increase_regen_limit(func_state: FuncState) {
-    set_regen_limit(
-        func_state,
-        get_regen_limit(func_state) + constants::REGEN_STEP_SIZE,
-    );
+pub fn increase_regen_limit() {
+    set_regen_limit(get_regen_limit() + constants::REGEN_STEP_SIZE);
 }
 
-pub fn decrease_regen_limit(func_state: FuncState) {
-    set_regen_limit(
-        func_state,
-        get_regen_limit(func_state) - constants::REGEN_STEP_SIZE,
-    );
+pub fn decrease_regen_limit() {
+    set_regen_limit(get_regen_limit() - constants::REGEN_STEP_SIZE);
 }
 
 #[embassy_executor::task]
@@ -737,7 +721,7 @@ pub async fn pedals_task(r: analog::AdcPedalsResources) -> ! {
     loop {
         if adc.read_latest(&mut pedal_buffer.data) != analog::Adc2Channels::VARIANT_COUNT {
             debug!("Failed to read all pedal channels, skipping this iteration");
-            dti::set_torque(Torque::new::<newton_meter>(0.0)).await; // Set torque to 0 if we can't read the pedals for safety reasons
+            dti::set_torque(Torque::ZERO); // Set torque to 0 if we can't read the pedals for safety reasons
             ticker.next().await;
             continue;
         }
@@ -766,7 +750,7 @@ pub async fn pedals_task(r: analog::AdcPedalsResources) -> ! {
         drive_lock.calculate_bspd_fault(
             pedal_data.accel_r,
             pedal_data.brake_r,
-            ElectricCurrent::new::<ampere>(0.0),
+            dti::get_dc_current(),
         );
 
         if !bms::get_precharge_state() {
@@ -776,30 +760,22 @@ pub async fn pedals_task(r: analog::AdcPedalsResources) -> ! {
         }
 
         if drive_lock.any_locked() {
-            dti::set_torque(Torque::new::<newton_meter>(0.0)).await;
+            dti::set_torque(Torque::ZERO);
         } else {
             tc_process();
 
-            torque_lock
-                .handle_drive_mode(
-                    dti::get_velocity().await,
-                    pedal_data.accel_r,
-                    statemachine::get_func_state().await,
-                )
-                .await;
+            torque_lock.handle_drive_mode(
+                dti::get_velocity(),
+                pedal_data.accel_r,
+                statemachine::get_func_state(),
+            );
         }
-        *LOCK_MUTEX.lock().await = drive_lock;
+        LOCK_MUTEX.lock(|l| l.set(drive_lock));
 
         if last_can_send_time.elapsed() >= Duration::from_millis(100) {
-            can::OUTGOING
-                .send(pedal_data.to_volt_frame().to_can_frame())
-                .await;
-            can::OUTGOING
-                .send(pedal_data.to_per_frame().to_can_frame())
-                .await;
-            can::OUTGOING
-                .send(drive_lock.to_locks_frame().to_can_frame())
-                .await;
+            can::send_outgoing(pedal_data.to_volt_frame().to_can_frame());
+            can::send_outgoing(pedal_data.to_per_frame().to_can_frame());
+            can::send_outgoing(drive_lock.to_locks_frame().to_can_frame());
 
             last_can_send_time = Instant::now();
         }
