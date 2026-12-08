@@ -64,6 +64,8 @@ async fn main(spawner: Spawner) -> ! {
         config.rcc.sys = Sysclk::Pll1P;
         config.rcc.ahb_pre = AHBPrescaler::Div1;
         config.rcc.apb1_pre = APBPrescaler::Div2;
+        config.rcc.apb2_pre = APBPrescaler::Div2;
+        config.rcc.apb3_pre = APBPrescaler::Div2;
 
         config.rcc.pll2 = Some(Pll {
             source: PllSource::Hse,

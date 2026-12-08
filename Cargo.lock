@@ -1478,7 +1478,7 @@ checksum = "8d5439c4ad607c3c23abf66de8c8bf57ba8adcd1f129e699851a6e43935d339d"
 [[package]]
 name = "nereth"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=eth%2Fsubscriptions#12915840a054fda6de0b667c8c9c09984c30e0a1"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "defmt 1.2.0",
  "embassy-executor",
