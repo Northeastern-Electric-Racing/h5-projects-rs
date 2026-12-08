@@ -91,7 +91,7 @@ dependencies = [
 [[package]]
 name = "as3935-ner"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "defmt 1.2.0",
  "embedded-hal-async",
@@ -226,7 +226,7 @@ dependencies = [
 [[package]]
 name = "boot-control"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "can-bootloader-config",
  "cortex-m",
@@ -250,7 +250,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 [[package]]
 name = "can-bootloader-config"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "serde_json",
 ]
@@ -258,7 +258,7 @@ dependencies = [
 [[package]]
 name = "can-bootloader-core"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "crc",
  "defmt 1.2.0",
@@ -271,7 +271,7 @@ dependencies = [
 [[package]]
 name = "can-handler"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "defmt 1.2.0",
  "defmt-monitor",
@@ -287,7 +287,7 @@ dependencies = [
 [[package]]
 name = "cangen"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "bitfield-struct 0.13.0",
  "cangen-macro",
@@ -298,7 +298,7 @@ dependencies = [
 [[package]]
 name = "cangen-macro"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "definition-rs",
  "heck",
@@ -459,7 +459,7 @@ dependencies = [
 [[package]]
 name = "definition-rs"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1064,9 +1064,9 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "libc",
@@ -1298,7 +1298,7 @@ dependencies = [
 [[package]]
 name = "lsm6dsv16x-ner"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "defmt 1.2.0",
  "embassy-time",
@@ -1478,7 +1478,7 @@ checksum = "8d5439c4ad607c3c23abf66de8c8bf57ba8adcd1f129e699851a6e43935d339d"
 [[package]]
 name = "nereth"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#ecad52a7b4cca43e4a49eaba5d042d0307b51322"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#51043e83cc404ad816223482fefe49d90fefd1b2"
 dependencies = [
  "defmt 1.2.0",
  "embassy-executor",
@@ -1665,9 +1665,9 @@ dependencies = [
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rand"
@@ -1881,9 +1881,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.156"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ff6772e1658675ee7446b4443a9723add91340a1081c4e31432767c910f7cc3"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -2082,7 +2082,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys",
