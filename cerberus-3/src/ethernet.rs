@@ -2,14 +2,17 @@
 //! `ethernet::try_publish(topic, values)`. It never blocks and returns false if
 //! the queue is full.
 
+use core::str::Bytes;
+
 use embassy_executor::Spawner;
 use embassy_stm32::gpio::{Level, Output, Speed};
 use embassy_stm32::{Peri, peripherals};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::Timer;
-use nereth::{NerEth, topics};
+use nereth::{NerEth, topics, IntoNerMessage};
 
+use crate::const_str_eq;
 use crate::{faults, faults::Fault};
 
 const ID: u8 = 4;
@@ -33,11 +36,13 @@ pub struct EthernetResources {
 topics! {
     Acceleration => "VCU_Ethernet/A/Acceleration", "mg";
     Gyro         => "VCU_Ethernet/A/Gyro",         "mdps";
+    GitHash      => "NER/Literate/Git_Hash",       "";
+    GitDirty      => "NER/Literate/Git_Dirty",     "";
 }
 
-pub static OUTGOING: Channel<CriticalSectionRawMutex, Packet<3>, 8> = Channel::new();
+pub static OUTGOING: Channel<CriticalSectionRawMutex, Packet, 8> = Channel::new();
 
-pub fn try_publish(topic: Topic, values: [f32; 3]) -> bool {
+pub fn try_publish(topic: Topic, values: Values) -> bool {
     OUTGOING.try_send(Packet { topic, values }).is_ok()
 }
 
@@ -70,8 +75,12 @@ pub async fn ethernet_task(spawner: Spawner, r: EthernetResources) {
 
     loop {
         let packet = OUTGOING.receive().await;
-        publishers[packet.topic as usize]
-            .send_values(packet.values)
-            .await;
-    }
+        let p = &mut publishers[packet.topic as usize];
+        match packet.values {
+            Values::Floats(v) => p.send_values(v).await,
+            Values::Str(s)  => p.send_values(s).await,
+            Values::Bytes(b) => p.send_values(b).await,
+        };
+    };
+
 }

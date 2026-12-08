@@ -197,7 +197,7 @@ pub async fn spi_peripherals_task(r: SPI2Resources) -> ! {
                     .to_can_frame(),
             );
 
-            ethernet::try_publish(Topic::Acceleration, [x, y, z]);
+            ethernet::try_publish(Topic::Acceleration, ethernet::Values::Floats([x, y, z]));
         } else {
             faults::trigger_fault(faults::Fault::IMU_ACCEL_FAULT);
         }
@@ -217,7 +217,7 @@ pub async fn spi_peripherals_task(r: SPI2Resources) -> ! {
                     .to_can_frame(),
             );
 
-            ethernet::try_publish(Topic::Gyro, [x, y, z]);
+            ethernet::try_publish(Topic::Gyro, ethernet::Values::Floats([x, y, z]));
         } else {
             faults::trigger_fault(faults::Fault::IMU_GYRO_FAULT);
         }
