@@ -2,7 +2,11 @@
 
 use static_cell::StaticCell;
 use embassy_time::{Timer};
-use super::chips::{ADBMS6830B_NUM_CHIPS, IndexByChip};
+use super::chips::ADBMS6830B_NUM_CHIPS;
+// Only the diagnostics loop below uses these, and it is compiled out under `hil`.
+#[cfg(not(feature = "hil"))]
+use super::chips::IndexByChip;
+#[cfg(not(feature = "hil"))]
 use crate::helpers;
 
 #[cfg(not(feature = "hil"))]
@@ -29,12 +33,11 @@ pub mod alias {
     /// Type alias representing a SPI controller that implements `SpiDevice` from `embedded_hal_async`.
     /// This is just a single SPI controller with a CS pin.
     #[cfg(feature = "hil")]
-    pub type SpiDevice = super::super::hil::HilDevice;
+    pub type SpiDevice = crate::hil::HilDevice;
     #[cfg(not(feature = "hil"))]
     pub type SpiDevice = ExclusiveDevice<Spi<'static, Async, Master>, Output<'static>, Delay>;
 
     /// The error type our `SpiDevice` produces.
-    #[allow(unused)]
     pub type SpiError = <SpiDevice as embedded_hal_async::spi::ErrorType>::Error;
 
     /// Type alias representing an IsoSPI Line.
@@ -91,7 +94,7 @@ impl Segments {
         #[cfg(feature = "hil")]
         let (line_a, line_b) = {
             let _ = r_lineb;
-            (alias::Line::new(super::hil::HilDevice::new(r_linea)), alias::Line::new(super::hil::HilDevice::disabled()))
+            (alias::Line::new(crate::hil::segments::device(r_linea)), alias::Line::new(crate::hil::HilDevice::disabled()))
         };
 
         static SERVICE: StaticCell<alias::Service> = StaticCell::new();
