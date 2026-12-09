@@ -75,12 +75,16 @@ mod state {
         current: Current,
         /// RUNTIME FIELD. When this `ShortChargeUp` was entered.
         entered_at: Instant,
+
+        /// CONSTANT FIELD. The step at which we step down `current`.
+        current_step: Current,
     }
     impl ShortChargeUp {
         const fn new(now: Instant) -> Self {
             Self {
                 deadline: Deadline::expire_at_beginning_of_time(),
                 current: SHORT_CHARGE_START_CURRENT,
+                current_step: SHORT_CHARGE_CURRENT_STEP,
                 entered_at: now,
             }
         }
@@ -88,6 +92,7 @@ mod state {
             Self {
                 deadline: Deadline::expire_at_beginning_of_time(),
                 current,
+                current_step: SHORT_CHARGE_CURRENT_STEP,
                 entered_at: now,
             }
         }
@@ -95,7 +100,7 @@ mod state {
         /// Steps down the current, and schedules a new deadline after `SHORT_CHARGE_CHECK_DURATION`.
         fn reschedule_with_step_down(&mut self, now: Instant) {
             self.deadline = Deadline::expire_at(now + SHORT_CHARGE_CHECK_DURATION);
-            self.current -= SHORT_CHARGE_CURRENT_STEP;
+            self.current -= self.current_step;
         }
     }
 
@@ -325,7 +330,7 @@ mod state {
             // Checks if the time elapsed since we entered the `ShortChargeUp` is less than or equal to `SATURATION_WINDOW`.
             // If it is, we consider the charge stage "saturated", in that we have very quickly reached the threshold after starting and should therefore consider ourselves
             // done with charging (since there is no more room to collect more voltage).
-            let saturated = (now.saturating_duration_since(short_charge_up.entered_at) <= SATURATION_WINDOW) && (short_charge_up.current <= SHORT_CHARGE_CURRENT_STEP);
+            let saturated = (now.saturating_duration_since(short_charge_up.entered_at) <= SATURATION_WINDOW) && (short_charge_up.current <= short_charge_up.current_step);
 
             Self {
                 deadline: Deadline::expire_at(now + SETTLE_DURATION),
@@ -423,14 +428,11 @@ mod state {
                 },
 
                 Self::ShortChargeUp(mut h) => {
-                    if inputs.exceeded_fault_voltages()             { Self::Fault }
-                    else if (inputs.max_voltage >= MAX_CHARGE_VOLT)
-                        && (h.current <= SHORT_CHARGE_CURRENT_STEP)
-                        && h.deadline.past_at(inputs.now)           { Self::Settle(Settle::new_after_short_charge_up(inputs.now, h)) }
-                    else if Balance::may_begin(inputs)              { Self::Balance(Balance::new(inputs.now, &inputs.ocv, inputs.max_voltage)) }
-                    else if (inputs.max_voltage >= MAX_CHARGE_VOLT)
-                        && h.deadline.past_at(inputs.now)           { h.reschedule_with_step_down(inputs.now); Self::ShortChargeUp(h) }
-                    else                                            { self }
+                    if inputs.exceeded_fault_voltages()                                                                                { Self::Fault }
+                    else if (inputs.max_voltage >= MAX_CHARGE_VOLT) && (h.current <= h.current_step) && h.deadline.past_at(inputs.now) { Self::Settle(Settle::new_after_short_charge_up(inputs.now, h)) }
+                    else if Balance::may_begin(inputs)                                                                                 { Self::Balance(Balance::new(inputs.now, &inputs.ocv, inputs.max_voltage)) }
+                    else if (inputs.max_voltage >= MAX_CHARGE_VOLT) && h.deadline.past_at(inputs.now)                                  { h.reschedule_with_step_down(inputs.now); Self::ShortChargeUp(h) }
+                    else                                                                                                               { self }
                 },
 
                 Self::Balance(mut h) => {
@@ -446,13 +448,13 @@ mod state {
                     // Different gates when continuing to balance vs. starting
                     let may_balance = if h.were_balancing { Balance::may_continue(inputs) } else { Balance::may_begin(inputs) };
 
-                    if inputs.exceeded_fault_voltages() { Self::Fault }
+                    if inputs.exceeded_fault_voltages()                                  { Self::Fault }
                     else if h.deadline.past_at(inputs.now) {
                         if may_balance                                                   { Self::Balance(Balance::new(inputs.now, &inputs.ocv, inputs.ocv.max)) }
                         else if inputs.ocv.max >= MAX_CHARGE_VOLT || h.charger_saturated { Self::Done }
                         else                                                             { Self::from_charge_restore_cache(inputs.now, cache) /* Self::LongChargeUp or Self::ShortChargeUp */ }
                     }
-                    else { self }
+                    else                                                                 { self }
                 },
 
                 Self::Done => self,
