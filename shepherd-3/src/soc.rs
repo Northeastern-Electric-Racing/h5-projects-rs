@@ -2,10 +2,9 @@
 #![cfg_attr(not(defmt_monitor), allow(dead_code))]
 
 use embassy_time::{Duration, Instant};
-use crate::helpers::stamped::Stamped;
-use crate::helpers::snapshot_cell::SnapshotCell;
+use crate::helpers::stamped::{Observed, ObservedCell, Stamped};
 use crate::hv_plate::{self, Measurement};
-use crate::units::{Current, Ratio, Voltage};
+use crate::units::{Ratio, Voltage};
 
 /// 3p of 5 Ah cells, in microcoulombs
 const CAPACITY_MICROCOULOMBS: i64 = 5 * 3 * 3600 * 1_000_000;
@@ -133,25 +132,40 @@ impl Counter {
     }
 }
 
-/// Snapshot of state of SOC estimator
+/// State of SOC estimator.
 #[derive(Copy, Clone)]
-pub struct Estimate {
-    pub soc: Ratio,
-    pub drift: f32,
+pub enum Estimate {
+    /// No OCV has seeded the estimator yet.
+    Unseeded,
+    /// Seeded estimate
+    Seeded { soc: Ratio, drift: f32 },
 }
 
-#[derive(Copy, Clone)]
-pub struct SocData {
-    /// Pack current as the 2950's accumulator measured it. Positive is discharge.
-    pub shunt_current: Current,
-    /// `None` until an open-circuit voltage has seeded the count.
-    pub estimate: Option<Estimate>,
+impl Estimate {
+    /// State of charge, or `None` while [`Unseeded`](Self::Unseeded).
+    pub const fn soc(self) -> Option<Ratio> {
+        match self {
+            Self::Seeded { soc, .. } => Some(soc),
+            Self::Unseeded => None,
+        }
+    }
+
+    /// Drift from the coulomb counting to directly from OCV, so positive means we are reading higher SOC than from OCV.
+    /// `None` while[`Unseeded`](Self::Unseeded)
+    pub const fn drift(self) -> Option<f32> {
+        match self {
+            Self::Seeded { drift, .. } => Some(drift),
+            Self::Unseeded => None,
+        }
+    }
 }
 
-static SOC_DATA: SnapshotCell<Option<Stamped<SocData>>> = SnapshotCell::new(None);
+static ESTIMATE: ObservedCell<Estimate> = ObservedCell::new();
 
-pub fn soc_data() -> Option<Stamped<SocData>> {
-    SOC_DATA.read()
+/// Current SOC estimate. `None` until the task has published once, which is liveness and not the
+/// same as [`Estimate::Unseeded`]: a stalled estimator and a running but unseeded one differ.
+pub fn estimate() -> Observed<Estimate> {
+    ESTIMATE.latest()
 }
 
 #[embassy_executor::task]
@@ -180,9 +194,9 @@ pub async fn soc_task() {
             }
         }
 
-        let estimate = counter.state_of_charge().and_then(crate::units::Ratio::from_ratio).map(|soc| Estimate { soc, drift: counter.drift() });
+        let estimate = counter.state_of_charge().and_then(crate::units::Ratio::from_ratio).map_or(Estimate::Unseeded, |soc| Estimate::Seeded { soc, drift: counter.drift() });
 
-        SOC_DATA.set(Some(Stamped::new(SocData { shunt_current: measurement.shunt_current, estimate }, Instant::now())));
+        ESTIMATE.publish(estimate, Instant::now());
 
         #[cfg(defmt_monitor)]
         {
@@ -195,7 +209,7 @@ pub async fn soc_task() {
             let secs_since_seed = crate::hil::sim_time::now().and_then(|now| counter.secs_since_seed(now));
             defmt_monitor::monitor!(
                 "Soc/Measurement/SecsSinceSeed",
-                desc = "Seconds since the count last referenced itself off an OCV. Near zero while the pack rests, since every fresh snapshot re-references it; climbs for as long as the pack stays loaded, which is how stale the anchor the SOC rests on has become. NaN until the first reference, and on a rig whose model has not answered.",
+                desc = "Seconds since the count last referenced itself off an OCV. Near zero while the pack rests, since every fresh snapshot re-references it; climbs for as long as the pack stays loaded, which is how stale the anchor the SOC rests on has become. NaN until the first reference, and under HIL until simulation time is available.",
                 "{=f32}",
                 secs_since_seed.unwrap_or(f32::NAN)
             );

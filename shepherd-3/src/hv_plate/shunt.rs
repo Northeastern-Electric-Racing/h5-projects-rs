@@ -1,4 +1,10 @@
 //! The shunt as a current sensor: accumulator window bookkeeping and zero-offset calibration.
+//!
+//! One task, because one `ACC_WINDOW_SIGNAL` wake drives the whole pipeline: read the registers,
+//! close a window, correct it, publish. The two halves of a window part ways at the end of that,
+//! though. The BATT sum is a divider ratio and nothing else, so it is a finished measurement the
+//! moment the window closes; only the shunt sum owes a zero-offset correction. That is why
+//! [`published::batt_voltage`] is not behind [`Measurement::calibrated`].
 
 use crate::hv_plate;
 
@@ -13,6 +19,7 @@ mod accumulator {
     use adbms2950::line::conversion_times;
     use embassy_time::{Duration, Instant};
     use super::{ACCN, NANOS_PER_MICRO, hv_plate};
+    use crate::units::Voltage;
 
     /// Phase ticks per conversion, as [`Flag::i1cntpha`] packs them.
     const PHA_PER_CNT: u32 = Flag::PHASES_PER_CONVERSION as u32;
@@ -41,27 +48,19 @@ mod accumulator {
     }
 
     impl Registers {
-        /// Everything below measures an interval, so the stamp is the one the interval is counted
-        /// on: the MCU's clock normally, the model's on a rig.
-        #[cfg(not(feature = "hil"))]
-        pub fn read(flag: &hv_plate::cache::flag::Reading, accumulated: &hv_plate::cache::accumulated::Reading) -> Self {
-            Self {
-                i1cnt: flag.registers().i1cnt(),
-                i1cntpha: flag.registers().i1cntpha(),
-                current_sum_microvolts: accumulated.nice().current_sum_microvolts,
-                batt_sum_microvolts: accumulated.nice().batt_sum_microvolts,
-                read_at: accumulated.read_at(),
-            }
-        }
-
-        /// `None` until the model has answered -- there is no simulated interval to compute against yet.
-        #[cfg(feature = "hil")]
+        /// Everything below measures an interval, so the stamp is the one that interval is counted
+        /// on. `None` under `hil` until simulation time is available: no clock, no interval.
         pub fn read(flag: &hv_plate::cache::flag::Reading, accumulated: &hv_plate::cache::accumulated::Reading) -> Option<Self> {
             Some(Self {
                 i1cnt: flag.registers().i1cnt(),
                 i1cntpha: flag.registers().i1cntpha(),
                 current_sum_microvolts: accumulated.nice().current_sum_microvolts,
                 batt_sum_microvolts: accumulated.nice().batt_sum_microvolts,
+
+                #[cfg(not(feature = "hil"))]
+                read_at: accumulated.read_at(),
+
+                #[cfg(feature = "hil")]
                 read_at: accumulated.sim_at()?,
             })
         }
@@ -92,7 +91,10 @@ mod accumulator {
     }
 
     impl Window {
-        /// Wall time this reading accounts for.
+        pub fn batt_voltage(&self) -> Voltage {
+            hv_plate::board::batt_voltage(self.batt_sum_microvolts / i32::from(ACCN))
+        }
+
         pub const fn duration_nanos(&self) -> u64 {
             self.windows_elapsed as u64 * ACCN as u64 * self.conversion_nanos as u64
         }
@@ -231,14 +233,13 @@ mod accumulator {
         }
     }
 }
-
 /// Turning a summed shunt reading into a current, and measuring the sensor's zero offset.
 mod calibration {
     use embassy_time::Duration;
     use uom::si::electric_current::ampere;
     use super::{ACCN, NANOS_PER_MICRO, accumulator};
     use crate::hv_plate;
-    use crate::units::{Current, Temperature, Voltage};
+    use crate::units::{Current, Temperature};
 
     /// Integer, because the coulomb count divides by it exactly.
     const NOMINAL_NANOOHMS: i64 = hv_plate::board::SHUNT_RESISTANCE.round_to_nanoohms();
@@ -262,13 +263,11 @@ mod calibration {
         (i64::from(sum_microvolts) * i64::from(NANOS_PER_MICRO)) as f32 / SUM_NANOVOLTS_PER_AMP as f32
     }
 
-    /// One window, corrected and in physical units. What every estimator consumes.
+    /// One window's shunt sum
     #[derive(Copy, Clone)]
     pub struct Measurement {
         /// Mean current across the window. Positive is discharge.
         pub shunt_current: Current,
-        /// Mean BATT-side voltage across the same window, off the 2950's divider.
-        pub batt_voltage: Voltage,
         pub charge_microcoulombs: i64,
         /// Whether a calibration run has been accepted.
         pub calibrated: bool,
@@ -370,7 +369,6 @@ mod calibration {
 
             Measurement {
                 shunt_current: Current::new::<ampere>(amps_from_sum_microvolts(corrected_shunt_reading)),
-                batt_voltage: hv_plate::board::batt_voltage(window.batt_sum_microvolts / i32::from(ACCN)),
                 charge_microcoulombs: i64::from(corrected_shunt_reading) * duration_nanos as i64 / SUM_NANOVOLTS_PER_AMP,
                 calibrated: self.is_calibrated(),
             }
@@ -407,39 +405,47 @@ pub mod published {
     use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
     use embassy_sync::watch::Watch;
     use super::Measurement;
-    use crate::helpers::stamped::Stamped;
-    use crate::helpers::snapshot_cell::SnapshotCell;
+    use crate::helpers::stamped::{Observed, ObservedCell, Stamped};
     use crate::helpers::unwriteable_watch::UnwriteableWatch;
-    use crate::units::Current;
+    use crate::units::{Current, Voltage};
 
-    /// Slots for tasks that `await` each window; `try_get` and `anon_receiver` take none. The one
-    /// slot belongs to `soc`'s coulomb counter, so a second task that wants the stream raises this first.
-    pub const WINDOW_RECEIVERS: usize = 1;
-
-    /// The reader side of the window stream, as [`window`] hands it out.
+    const WINDOW_RECEIVERS: usize = 1;
     pub type UnwriteableWindowWatch = UnwriteableWatch<ThreadModeRawMutex, Stamped<Measurement>, WINDOW_RECEIVERS>;
-
-    /// A stream rather than a cell: `soc` integrates charge off it, so a window it never sees is
-    /// coulombs lost. [`INSTANT`] is latest-value, where a missed one costs nothing.
     static WINDOW: Watch<ThreadModeRawMutex, Stamped<Measurement>, WINDOW_RECEIVERS> = Watch::new();
 
-    /// The newest single conversion. Readers only ever want the latest, so nothing queues here.
-    static INSTANT: SnapshotCell<Option<Stamped<Current>>> = SnapshotCell::new(None);
+    static INSTANT: ObservedCell<Current> = ObservedCell::new();
+    static WINDOW_CURRENT: ObservedCell<Current> = ObservedCell::new();
+    static BATT_VOLTAGE: ObservedCell<Voltage> = ObservedCell::new();
 
     pub const fn window() -> &'static UnwriteableWindowWatch {
         UnwriteableWatch::of(&WINDOW)
     }
 
-    pub fn instant() -> Option<Stamped<Current>> {
-        INSTANT.read()
+    pub fn instant() -> Observed<Current> {
+        INSTANT.latest()
+    }
+
+    /// Mean current across the last closed window. `None` until one has closed.
+    pub fn window_current() -> Observed<Current> {
+        WINDOW_CURRENT.latest()
+    }
+
+    /// Mean BATT-side voltage across the last closed window. `None` until one has closed.
+    pub fn batt_voltage() -> Observed<Voltage> {
+        BATT_VOLTAGE.latest()
+    }
+
+    pub(super) fn publish_batt_voltage(voltage: Voltage, read_at: embassy_time::Instant) {
+        BATT_VOLTAGE.publish(voltage, read_at);
     }
 
     pub(super) fn publish_window(window: Stamped<Measurement>) {
+        WINDOW_CURRENT.publish_stamped(window.map(|measurement| measurement.shunt_current));
         WINDOW.sender().send(window);
     }
 
     pub(super) fn publish_instant(current: Current, read_at: embassy_time::Instant) {
-        INSTANT.set(Some(Stamped::new(current, read_at)));
+        INSTANT.publish(current, read_at);
     }
 }
 
@@ -481,9 +487,6 @@ mod task {
         loop {
             let acc_window_status = acc_data_recv.changed().await;
 
-            #[cfg(not(feature = "hil"))]
-            let acc_registers = acc_window_status.fresh.then(|| accumulator::Registers::read(&flag.get(), &accumulated.get()));
-            #[cfg(feature = "hil")]
             let acc_registers = acc_window_status.fresh.then(|| accumulator::Registers::read(&flag.get(), &accumulated.get())).flatten();
             let shunt_temp = voltages.get().nice().shunt_temperature;
             let can_calibrate = can_calibrate();
@@ -493,9 +496,12 @@ mod task {
                 calibrator.abort();
             }
 
+            // Publish averaged batt voltage and pack current
             if let Some(registers) = acc_registers
                 && let Some(window) = reader.convert(registers)
             {
+                published::publish_batt_voltage(window.batt_voltage(), accumulated.get().read_at());
+
                 calibrator.observe(&window, can_calibrate, shunt_temp);
                 let measurement = calibrator.correct(&window);
                 // The host stamp, not the accumulator's: `Stamped` always ages against the MCU's clock.
@@ -505,6 +511,7 @@ mod task {
                 latest_measurement = Some(measurement);
             }
 
+            // Publish instant current with calibrated offset
             let reading = current_voltage.get();
             published::publish_instant(reading.nice().pack_current - calibrator.offset_current(), reading.read_at());
 
@@ -515,10 +522,10 @@ mod task {
                 defmt_monitor::monitor!("HvPlate/Shunt/Desyncs", desc = "Observations rejected because I1CNT could have lapped (a gap over ~2 s).", "{=u32}", reader.desyncs());
                 #[cfg(feature = "hil")]
                 #[cfg(feature = "hil")]
-                defmt_monitor::monitor!("HvPlate/Shunt/HilSimClockUs", desc = "Simulation time the rig last reported over RDHILTIME, in us. NaN means the model has never answered and nothing measured in simulation time is running at all.", "{=f32}", crate::hil::sim_time::now().map_or(f32::NAN, |now| now.as_micros() as f32));
+                defmt_monitor::monitor!("HvPlate/Shunt/HilSimClockUs", desc = "Simulation time last reported over RDHILTIME, in us. NaN means none has arrived and nothing measured in simulation time is running.", "{=f32}", crate::hil::sim_time::now().map_or(f32::NAN, |now| now.as_micros() as f32));
                 defmt_monitor::monitor!("HvPlate/Shunt/Offset", desc = "Calibrated zero-current offset on the summed window, in microvolts. Datasheet bound is +/-32 uV across ACCN=32.", "{=i32}", calibrator.offset_sum_microvolts());
                 defmt_monitor::monitor!("HvPlate/Shunt/OffsetTemp", desc = "Shunt temperature when the offset was taken, in celsius. NaN until a calibration run is accepted.", "{=f32}", calibrator.offset_taken_at().map_or(f32::NAN, |temp| temp.get::<degree_celsius>()));
-                defmt_monitor::monitor!("HvPlate/Shunt/CanCalibrate", desc = "Whether windows are currently being collected for a shunt offset. Needs the relay read back open from CFGA and the accumulator shutdown sense low; always false under HIL, where the rig drives neither.", "{=bool}", can_calibrate);
+                defmt_monitor::monitor!("HvPlate/Shunt/CanCalibrate", desc = "Whether windows are currently being collected for a shunt offset. Needs the relay read back open from CFGA and the accumulator shutdown sense low; always false under HIL, which drives neither.", "{=bool}", can_calibrate);
                 defmt_monitor::monitor!("HvPlate/Shunt/CalibrationsAccepted", desc = "Shunt calibration runs that passed the offset and spread checks.", "{=u32}", calibrator.runs_accepted());
                 defmt_monitor::monitor!("HvPlate/Shunt/CalibrationsRejected", desc = "Shunt calibration runs thrown out. Persistent rejections with the AIRs commanded open suggest real current, i.e. a welded contactor.", "{=u32}", calibrator.runs_rejected());
 
@@ -526,7 +533,7 @@ mod task {
                 if let Some(regs) = latest_registers {
                     defmt_monitor::monitor!("HvPlate/Shunt/Window/I1cnt", desc = "Conversion counter as read from FLAG. Climbs by ACCN each window and wraps at 2048; standing still means the chip stopped converting.", "{=u16}", regs.i1cnt());
                     defmt_monitor::monitor!("HvPlate/Shunt/Window/I1cntPha", desc = "Sub-phase of the conversion counter, 13 bits with I1CNT. The change in this across two reads is what t_CONV is measured from.", "{=u16}", regs.i1cntpha());
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/ReadAtUs", desc = "Timestamp the reading carries, in us. On a rig this is the model's simulation time, so it should track HvPlate/Shunt/HilSimClockUs rather than the MCU's uptime.", "{=u64}", regs.read_at().as_micros());
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/ReadAtUs", desc = "Timestamp the reading carries, in us. Under HIL this is simulation time, so it tracks HvPlate/Shunt/HilSimClockUs rather than the MCU's uptime.", "{=u64}", regs.read_at().as_micros());
                 }
 
                 if let (Some(window), Some(measurement)) = (latest_window, latest_measurement) {
@@ -537,7 +544,7 @@ mod task {
                     defmt_monitor::monitor!("HvPlate/Shunt/Window/ConversionNs", desc = "Conversion time behind this window, in ns. Nominally 1000000. Pinned exactly there every window means the measurement was rejected and the nominal fallback is in use -- cross-check HvPlate/Shunt/Desyncs.", "{=u32}", window.conversion_nanos);
                     defmt_monitor::monitor!("HvPlate/Shunt/Window/DurationUs", desc = "Wall time this window accounts for, in us. Nominally 32000 for one window at ACCN=32.", "{=u64}", window.duration_nanos() / 1_000);
                     defmt_monitor::monitor!("HvPlate/Shunt/Window/CurrentAmps", desc = "Mean current across the window, in amps. Positive is discharge.", "{=f32}", measurement.shunt_current.get::<ampere>());
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/BattVolts", desc = "Mean BATT-side voltage across the window, off the 2950's divider -- not the segments' cell sum.", "{=f32}", measurement.batt_voltage.get::<volt>());
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/BattVolts", desc = "Mean BATT-side voltage across the window, off the 2950's divider -- not the segments' cell sum. Not behind Calibrated: the BATT tap needs no offset.", "{=f32}", window.batt_voltage().get::<volt>());
                     defmt_monitor::monitor!("HvPlate/Shunt/Window/ChargeUc", desc = "Charge moved in this window, in microcoulombs. This is what the coulomb count integrates.", "{=i64}", measurement.charge_microcoulombs);
                     defmt_monitor::monitor!("HvPlate/Shunt/Window/Calibrated", desc = "Whether a shunt calibration has been accepted. False means CorrectedSumUv is uncorrected and the coulomb count is not running at all.", "{=bool}", measurement.calibrated);
                 }

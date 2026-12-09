@@ -59,12 +59,9 @@ pub fn init(r: crate::CanResources) -> (CanTx<'static>, CanRx<'static>) {
 /// Reads incoming CAN frames from the software queue and dispatches them.
 #[embassy_executor::task]
 pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -> ! {
-    use crate::units::{Current, Voltage};
-    use crate::validated::reported;
+    use crate::pack;
     use crate::charging;
     use cangen::Msg;
-    use uom::si::electric_current::ampere;
-    use uom::si::electric_potential::volt;
 
     loop {
         let frame = INCOMING.receive().await;
@@ -78,42 +75,17 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
                     bootloader.enter_bootloader();
                 }
             },
-            Some(Msg::ChargerBoxStatus(m)) => {
-                charging::note_charger_frame();
-                reported::store_pack_current(Current::new::<ampere>(m.current()), reported::Reporter::Charger);
-                reported::store_ts_voltage(Voltage::new::<volt>(m.voltage()), reported::Reporter::Charger);
-            },
-            Some(Msg::CurrentsStatus(_)) => {
-                if let Some(current) = decode_dti_current(frame.data()) {
-                    reported::store_pack_current(current, reported::Reporter::Dti);
-                }
-            },
-            Some(Msg::ErpmDutyInputVoltageStatus(_)) => {
-                if let Some(voltage) = decode_dti_voltage(frame.data()) {
-                    reported::store_ts_voltage(voltage, reported::Reporter::Dti);
-                }
-            },
+
+            // Reported messages
+            Some(Msg::ChargerBoxStatus(m)) => pack::reported::store(m),
+            Some(Msg::CurrentsStatus(m)) => pack::reported::store(m),
+            Some(Msg::ErpmDutyInputVoltageStatus(m)) => pack::reported::store(m),
+
             Some(Msg::ShepherdBmsPwmPercent(pwm)) => charging::update_pwm_duty_cycle(&pwm),
             Some(m) => defmt::debug!("Received unhandled CAN message: {}", m.name()),
             None => defmt::debug!("Failed to decode CAN frame"),
         }
     }
-}
-
-/// DC current from a DTI `Currents_Status` frame: big-endian `i16` at bytes 2..4, 0.1 A per LSB.
-fn decode_dti_current(data: &[u8]) -> Option<crate::units::Current> {
-    use uom::si::electric_current::ampere;
-
-    let raw = i16::from_be_bytes([*data.get(2)?, *data.get(3)?]);
-    Some(crate::units::Current::new::<ampere>(f32::from(raw) / 10.0))
-}
-
-/// TS voltage from a DTI `ERPM_Duty_Input_Voltage_Status` frame: big-endian `i16` at bytes 6..8, 1 V per LSB.
-fn decode_dti_voltage(data: &[u8]) -> Option<crate::units::Voltage> {
-    use uom::si::electric_potential::volt;
-
-    let raw = i16::from_be_bytes([*data.get(6)?, *data.get(7)?]);
-    Some(crate::units::Voltage::new::<volt>(f32::from(raw)))
 }
 
 /// CAN message types. This isn't really needed at all, the builder pattern is just somewhat messy for large CAN structs like this.

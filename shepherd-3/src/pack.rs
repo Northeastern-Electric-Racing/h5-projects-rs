@@ -1,25 +1,266 @@
-use crate::{
-    segments::{CellId, ChipId, IndexByChip, IndexByCell, IndexBySegment, IndexByOnboardTherm, ThermistorTemperatures, NUM_CELLS_TOTAL},
-    units::{Temperature, Voltage, Current, Ratio, Resistance, percent, ratio, degree_celsius, volt, ohm},
-};
+use crate::helpers::stamped::Stamped;
 
-// Only the 25A balancing patch names these, and that is compiled out under `hil`.
-#[cfg(not(feature = "hil"))]
-use crate::{
-    segments::ChipKind,
-    state_machine::BmsState,
-    units::{Length, ResistancePerLength},
-};
+pub use api::*;
+pub use reported::Reporter;
+
+/// Who measured a reading.
+// u_TODO: maybe bring in Segments as a source
+#[derive(Copy, Clone, PartialEq, Eq)]
+#[derive(defmt::Format)]
+pub enum Source {
+    /// The plate's own shunt and dividers. The only one that measures the pack itself.
+    HvPlate,
+    /// The charger box, measuring its own output.
+    Charger,
+    /// The inverter, measuring its own DC link.
+    Dti,
+}
+
+impl Source {
+    pub const PLATE_FIRST: [Self; 3] = [Self::HvPlate, Self::Charger, Self::Dti];
+}
+
+/// A stamped reading and who measured it.
+#[derive(Copy, Clone)]
+pub struct Sourced<T> {
+    pub value: Stamped<T>,
+    pub from: Source,
+}
+
+pub mod api {
+    use embassy_time::Duration;
+
+    use crate::faults::{self, FaultId};
+    use crate::helpers::stamped::Observed;
+    use crate::hv_plate;
+    use crate::units::{Current, Voltage};
+
+    use super::{reported, Reporter, Source, Sourced};
+
+    #[cfg(not(feature = "hil"))]
+    const PLATE_MAX_AGE: Duration = Duration::from_millis(250);
+    // The HIL rig responds slower than the chip.
+    #[cfg(feature = "hil")]
+    const PLATE_MAX_AGE: Duration = Duration::from_millis(1_000);
+
+    const REPORTED_MAX_AGE: Duration = Duration::from_millis(1_000);
+
+    /// Whether the charger is connected
+    pub fn charger_connected() -> bool {
+        matches!(reported::connected(), Some(Reporter::Charger))
+    }
+
+    fn from_plate<T: Copy>(reading: Observed<T>) -> Observed<T> {
+        reading.filter(|reading| !faults::get_fault(FaultId::HvPlateCommsFault).is_active() && reading.is_fresh(PLATE_MAX_AGE))
+    }
+
+    fn from_reporter<T: Copy>(reading: Observed<T>) -> Observed<T> {
+        reading.filter(|reading| reading.is_fresh(REPORTED_MAX_AGE))
+    }
+
+    /// Pack current as a `reporter` has read it.
+    pub fn pack_current_from_reporter(reporter: Source) -> Observed<Current> {
+        match reporter {
+            Source::HvPlate => from_plate(hv_plate::instant_current()),
+            Source::Charger => from_reporter(reported::charger_pack_current()),
+            Source::Dti => from_reporter(reported::dti_pack_current()),
+        }
+    }
+
+    /// TS voltage as a `reporter` has read it.
+    pub fn ts_voltage_from_reporter(reporter: Source) -> Observed<Voltage> {
+        match reporter {
+            Source::HvPlate => from_plate(hv_plate::ts_voltage()),
+            Source::Charger => from_reporter(reported::charger_ts_voltage()),
+            Source::Dti => from_reporter(reported::dti_ts_voltage()),
+        }
+    }
+
+    /// Pack current off the first reporter in `policy` that has one. Earlier entries win.
+    pub fn pack_current_by_policy(policy: &[Source]) -> Option<Sourced<Current>> {
+        policy.iter().find_map(|&from| Some(Sourced { value: pack_current_from_reporter(from)?, from }))
+    }
+
+    /// TS voltage off the first reporter in `policy` that has one. Earlier entries win.
+    pub fn ts_voltage_by_policy(policy: &[Source]) -> Option<Sourced<Voltage>> {
+        policy.iter().find_map(|&from| Some(Sourced { value: ts_voltage_from_reporter(from)?, from }))
+    }
+
+    /// Pack current off whichever reporter measured most recently. Ties go to the earlier entry in
+    /// [`Source::PLATE_FIRST`].
+    pub fn pack_current_by_freshest() -> Option<Sourced<Current>> {
+        Source::PLATE_FIRST.iter().filter_map(|&from| Some(Sourced { value: pack_current_from_reporter(from)?, from })).reduce(|best, next| if next.value.at() > best.value.at() { next } else { best })
+    }
+
+    /// TS voltage off whichever reporter measured most recently. Ties go to the earlier entry in
+    /// [`Source::PLATE_FIRST`].
+    pub fn ts_voltage_by_freshest() -> Option<Sourced<Voltage>> {
+        Source::PLATE_FIRST.iter().filter_map(|&from| Some(Sourced { value: ts_voltage_from_reporter(from)?, from })).reduce(|best, next| if next.value.at() > best.value.at() { next } else { best })
+    }
+}
+
+pub mod reported {
+    use embassy_time::{Duration, Instant};
+    use uom::si::electric_current::ampere;
+    use uom::si::electric_potential::volt;
+
+    use crate::helpers::snapshot_cell::SnapshotCell;
+    use crate::helpers::stamped::{Observed, Stamped};
+    use crate::units::{Current, Voltage};
+
+    #[derive(Copy, Clone, PartialEq, Eq)]
+    #[derive(defmt::Format)]
+    pub enum Reporter {
+        Charger,
+        Dti,
+    }
+
+    /// A message we take pack data from implements this trait.
+    pub(crate) trait ReportedMessage: Copy {
+        /// The reporter that sends this message. Receiving one is what gives it the link.
+        const REPORTER: Reporter;
+        /// Returns a ref to the field in the `Messages` this message is for.
+        fn field_in_messages_ref(messages: &Messages) -> &Observed<Self>;
+        /// Returns a mutable ref to the field in the `Messages` this message is for.
+        fn field_in_messages_mut(messages: &mut Messages) -> &mut Observed<Self>;
+    }
+
+    /// Declares the messages we take pack data from and implements [`ReportedMessage`] for each message.
+    macro_rules! reported_messages {
+        ($($reporter:ident => $message:ident,)*) => {
+            /// Every message we take data from about the pack.
+            #[derive(Copy, Clone)]
+            #[allow(non_snake_case, reason = "field names mirror macro input identifiers; only accessed by generated code")]
+            pub(crate) struct Messages {
+                $($message: Observed<$message>,)*
+            }
+            impl Messages {
+                /// Const default `None` constructor
+                const fn none() -> Self {
+                    Self { $($message: None,)* }
+                }
+            }
+            // Impl `ReportedMessage` for each message
+            $(
+                impl ReportedMessage for $message {
+                    const REPORTER: Reporter = Reporter::$reporter;
+                    fn field_in_messages_ref(messages: &Messages) -> &Observed<Self> {
+                        &messages.$message
+                    }
+                    fn field_in_messages_mut(messages: &mut Messages) -> &mut Observed<Self> {
+                        &mut messages.$message
+                    }
+                }
+            )*
+        };
+    }
+
+    use cangen::{ChargerBoxStatus, CurrentsStatus, ErpmDutyInputVoltageStatus};
+    reported_messages! {
+        Charger => ChargerBoxStatus,
+        Dti => CurrentsStatus,
+        Dti => ErpmDutyInputVoltageStatus,
+    }
+
+    #[derive(Copy, Clone)]
+    struct ReportedData {
+        /// The active reporter and when it's latest message came in or `None`
+        reporter: Observed<Reporter>,
+        messages: Messages,
+    }
+
+    /// How long a `Reporter` may go quiet before it stops counting as attached.
+    const SILENCE_TIMEOUT: Duration = Duration::from_secs(5);
+
+    impl ReportedData {
+        const fn silent() -> Self {
+            Self { reporter: None, messages: Messages::none() }
+        }
+
+        /// Which reporter holds the link, or `None` once it has gone quiet for [`SILENCE_TIMEOUT`].
+        fn connected_reporter(&self) -> Option<Reporter> {
+            self.reporter.filter(|stamped| stamped.is_fresh(SILENCE_TIMEOUT)).map(Stamped::get)
+        }
+
+        /// Reads out the message only if the [`Reporter`] for that message is currently connected.
+        fn read_if_connected<M: ReportedMessage>(&self) -> Observed<M> {
+            (self.connected_reporter()? == M::REPORTER).then(|| *M::field_in_messages_ref(&self.messages))?
+        }
+
+        /// Writes `message` into [`Messages`] replacing the current reporter and clearing messages if the reporter is changing.
+        fn write<M: ReportedMessage>(&mut self, message: M, now: Instant) {
+            if let Some(held) = self.reporter.filter(|held| held.get() != M::REPORTER) {
+                defmt::info!("pack: the {} is reporting now, so what the {} last sent has been dropped.", M::REPORTER, held.get());
+                self.messages = Messages::none(); // Clear messages on reporter change
+            }
+            self.reporter = Some(Stamped::new(M::REPORTER, now));
+            *M::field_in_messages_mut(&mut self.messages) = Some(Stamped::new(message, now));
+        }
+    }
+
+    static REPORTED_DATA: SnapshotCell<ReportedData> = SnapshotCell::new(ReportedData::silent());
+
+    /// Which node is attached, or `None` if nothing has spoken inside [`SILENCE_TIMEOUT`].
+    pub fn connected() -> Option<Reporter> {
+        REPORTED_DATA.partial_read(ReportedData::connected_reporter)
+    }
+
+    fn read_from_reported<M: ReportedMessage>() -> Observed<M> {
+        REPORTED_DATA.partial_read(ReportedData::read_if_connected::<M>)
+    }
+
+    /// Stores the `message` into [`ReportedData`] at `Instant::now()`, switching the active reporter if we have to.
+    pub(crate) fn store<M: ReportedMessage>(message: M) {
+        let now = Instant::now();
+        REPORTED_DATA.partial_set(|data| data.write(message, now));
+    }
+
+    /// Current out of the charger's own output, which is one branch of the node, not the pack.
+    pub fn charger_pack_current() -> Observed<Current> {
+        Some(read_from_reported::<ChargerBoxStatus>()?.map(|m| Current::new::<ampere>(m.current())))
+    }
+
+    /// Voltage the charger reads at its own terminals.
+    pub fn charger_ts_voltage() -> Observed<Voltage> {
+        Some(read_from_reported::<ChargerBoxStatus>()?.map(|m| Voltage::new::<volt>(m.voltage())))
+    }
+
+    /// Current into the inverter's DC link, which is one branch of the node, not the pack.
+    pub fn dti_pack_current() -> Observed<Current> {
+        Some(read_from_reported::<CurrentsStatus>()?.map(|m| Current::new::<ampere>(m.dc_current())))
+    }
+
+    /// Voltage across the inverter's DC link.
+    pub fn dti_ts_voltage() -> Observed<Voltage> {
+        Some(read_from_reported::<ErpmDutyInputVoltageStatus>()?.map(|m| Voltage::new::<volt>(f32::from(m.input_voltage()))))
+    }
+}
 
 pub mod analyzer {
-    use super::*;
+    //! The pack analyzer: per-cell statistics, fault evaluation and the CAN broadcast.
+    //!
+    //! u_TODO: the `Analyzer` struct is on its way out please.
+
+    use crate::{
+        segments::{CellId, ChipId, IndexByChip, IndexByCell, IndexBySegment, IndexByOnboardTherm, ThermistorTemperatures, NUM_CELLS_TOTAL},
+        units::{Temperature, Voltage, Current, Ratio, Resistance, percent, ratio, degree_celsius, volt, ohm},
+    };
+
+    // Only the 25A balancing patch names these, and that is compiled out under `hil`.
+    #[cfg(not(feature = "hil"))]
+    use crate::{
+        segments::ChipKind,
+        state_machine::BmsState,
+        units::{Length, ResistancePerLength},
+    };
+
     use embassy_time::Instant;
     use crate::can::types::EnergyMeterTemperatureMsg;
     use crate::helpers::startup_cell::{StartupCell, UnwriteableStartupCell};
     use crate::faults;
     use crate::faults::{FaultCommand, PassFailAction};
 
-    use crate::validated::Sourced;
+    use super::{Source, Sourced};
 
     /// Holds analyzer data, plus some hopefully useful metadata for readers.
     #[derive(Copy, Clone)]
@@ -527,12 +768,10 @@ pub mod analyzer {
 
             let die_temps: IndexByChip<Temperature> = IndexByChip::from_fn(|chip| status_a.get().data()[chip].itmp);
 
-            let soc_data = crate::soc::soc_data();
-            // u_TODO - just use the 2950 (swap for 27)
-            analyzer.pack_current = crate::validated::pack_current();
-            // u_TODO - switch to use 2950 sense for 27A.
-            analyzer.ts_voltage = crate::validated::ts_voltage();
-            analyzer.soc = soc_data.and_then(|soc| soc.get().estimate).map(|estimate| estimate.soc);
+            let soc_estimate = crate::soc::estimate();
+            analyzer.pack_current = super::pack_current_by_policy(&Source::PLATE_FIRST);
+            analyzer.ts_voltage = super::ts_voltage_by_policy(&Source::PLATE_FIRST);
+            analyzer.soc = soc_estimate.and_then(|soc| soc.get().soc());
 
             // This section mirrors the C code so we can check everything came over correctly.
             analyzer.sanitize_temps(&cell_temps, &die_temps);
@@ -622,14 +861,14 @@ pub mod analyzer {
 
             // Both signals are scaled 16-bit ints on the wire, so "no estimate" cannot be sent as NaN the way the monitors do.
             let pack_soc = analyzer.soc.map_or(0.0_f32, |soc| soc.get::<ratio>());
-            let pack_soc_drift = soc_data.and_then(|soc| soc.get().estimate).map_or(0.0_f32, |estimate| estimate.drift);
+            let pack_soc_drift = soc_estimate.and_then(|soc| soc.get().drift()).unwrap_or(0.0_f32);
             can::send(PackSocStatus { pack_soc, pack_soc_drift }.as_frame()).await;
 
             #[cfg(defmt_monitor)]
             '_defmt_monitor: {
                 defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/pack_soc", desc = "Pack state of charge, 0.0 to 1.0. NaN until an open-circuit voltage has seeded the count, so a gap in the trace means no estimate rather than an empty pack.", "{=f32}", analyzer.soc.map_or(f32::NAN, |soc| soc.get::<ratio>()));
-                defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/pack_soc_drift", desc = "Gap the last OCV seed found against the coulomb count, in state of charge. Positive means the OCV read higher. NaN until an OCV has seeded the count, so a gap means there is no reference to be off by.", "{=f32}", soc_data.and_then(|soc| soc.get().estimate).map_or(f32::NAN, |estimate| estimate.drift));
-                defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/soc_age_ms", desc = "Age of the SoC estimate when the analyzer read it, in ms. Should sit near the estimator's publish period; a climbing value means it has stopped publishing and pack_soc is frozen rather than current. NaN until it publishes once.", "{=f32}", soc_data.map_or(f32::NAN, |soc| soc.age().as_millis() as f32));
+                defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/pack_soc_drift", desc = "Gap the last OCV seed found against the coulomb count, in state of charge. Positive means the OCV read higher. NaN until an OCV has seeded the count, so a gap means there is no reference to be off by.", "{=f32}", soc_estimate.and_then(|soc| soc.get().drift()).unwrap_or(f32::NAN));
+                defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/soc_age_ms", desc = "Age of the SoC estimate when the analyzer read it, in ms. Should sit near the estimator's publish period; a climbing value means it has stopped publishing and pack_soc is frozen rather than current. NaN until it publishes once.", "{=f32}", soc_estimate.map_or(f32::NAN, |soc| soc.age().as_millis() as f32));
             }
 
             can::send(
@@ -692,21 +931,21 @@ pub mod analyzer {
                     defmt_monitor::monitor!(["AnalyzerDebug/SegmentDeltaVoltages/seg_{=u8}/", segment.as_u8()], desc = "Delta voltage stored for this segment, in volts.", "{=f32}", analyzer.segment_delta_volts[segment].get::<volt>());
                 }
 
-                // Pack current and TS voltage, then each source that fed them. Published next to
-                // their inputs so a wrong number can be traced to the source that produced it
-                // rather than guessing which one won.
-                defmt_monitor::monitor!("AnalyzerDebug/Misc/pack_current", desc = "Pack current in amps, positive is discharge. The CAN-reported value if a node has sent one, otherwise the shunt. NaN if neither has a reading.", "{=f32}", analyzer.pack_current.map_or(f32::NAN, |current| current.get().as_amps()));
-                defmt_monitor::monitor!("AnalyzerDebug/Misc/ts_voltage", desc = "TS voltage in volts, as selected: the CAN-reported value if a node has sent one, otherwise the 2950's own divider. NaN if neither has a reading.", "{=f32}", analyzer.ts_voltage.map_or(f32::NAN, |voltage| voltage.get().get::<volt>()));
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/pack_current", desc = "Pack current in amps, positive is discharge, arbitrated plate-first: the shunt if the plate link is up, otherwise what the attached node last sent. NaN if neither has a fresh reading.", "{=f32}", analyzer.pack_current.map_or(f32::NAN, |current| current.value.get().as_amps()));
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/pack_current_source", desc = "Which instrument supplied the arbitrated pack current. Anything but HvPlate is the reporter's own branch rather than the pack. None means no source has a fresh reading.", "{}", analyzer.pack_current.map(|current| current.from));
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/ts_voltage", desc = "TS voltage in volts, arbitrated plate-first: the 2950's own divider if the plate link is up, otherwise what the attached node last sent. NaN if neither has a fresh reading.", "{=f32}", analyzer.ts_voltage.map_or(f32::NAN, |voltage| voltage.value.get().get::<volt>()));
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/ts_voltage_source", desc = "Which instrument supplied the arbitrated TS voltage. None means no source has a fresh reading.", "{}", analyzer.ts_voltage.map(|voltage| voltage.from));
 
-                // What the DTI or charger reported, before selection. Nothing clears these, so a
-                // node that has gone quiet leaves its last value here -- a steady number is not
-                // proof that anything is still sending.
-                defmt_monitor::monitor!("AnalyzerDebug/Reported/pack_current", desc = "Pack current as last reported over CAN by the DTI or the charger, in amps. NaN until a frame has arrived.", "{=f32}", crate::validated::reported::pack_current().map_or(f32::NAN, |claim| claim.value.get().as_amps()));
-                defmt_monitor::monitor!("AnalyzerDebug/Reported/ts_voltage", desc = "TS voltage as last reported over CAN by the DTI or the charger, in volts. NaN until a frame has arrived.", "{=f32}", crate::validated::reported::ts_voltage().map_or(f32::NAN, |claim| claim.value.get().get::<volt>()));
+                let attached = super::reported::connected();
+                defmt_monitor::monitor!("AnalyzerDebug/Reported/connected", desc = "Which node is attached over CAN, judged on the silence timeout rather than on any one quantity. Only one is ever attached: a frame from the other replaces it outright. None once it has gone quiet, which is what charger presence is read off.", "{}", attached);
+                defmt_monitor::monitor!("AnalyzerDebug/Reported/Charger/pack_current", desc = "Current out of the charger's own output, in amps, in the charger's sign convention rather than this firmware's discharge-positive one. NaN unless the charger holds the link and has sent one.", "{=f32}", super::reported::charger_pack_current().map_or(f32::NAN, |current| current.get().as_amps()));
+                defmt_monitor::monitor!("AnalyzerDebug/Reported/Charger/ts_voltage", desc = "Voltage at the charger's own terminals, in volts. NaN unless the charger holds the link and has sent one.", "{=f32}", super::reported::charger_ts_voltage().map_or(f32::NAN, |voltage| voltage.get().get::<volt>()));
+                defmt_monitor::monitor!("AnalyzerDebug/Reported/Dti/pack_current", desc = "Current into the inverter's DC link, in amps, in the inverter's sign convention rather than this firmware's discharge-positive one. NaN unless the inverter holds the link and has sent one.", "{=f32}", super::reported::dti_pack_current().map_or(f32::NAN, |current| current.get().as_amps()));
+                defmt_monitor::monitor!("AnalyzerDebug/Reported/Dti/ts_voltage", desc = "Voltage across the inverter's DC link, in volts. NaN unless the inverter holds the link and has sent one.", "{=f32}", super::reported::dti_ts_voltage().map_or(f32::NAN, |voltage| voltage.get().get::<volt>()));
 
                 // The 2950's own readings, for cross-checking the reported ones against the plate.
                 defmt_monitor::monitor!("AnalyzerDebug/Plate/ts_voltage", desc = "TS voltage off the 2950's own divider behind GPO2, in volts. NaN until the voltages group has been read.", "{=f32}", crate::hv_plate::ts_voltage().map_or(f32::NAN, |ts| ts.get().get::<volt>()));
-                defmt_monitor::monitor!("AnalyzerDebug/Plate/shunt_current", desc = "Pack current off the 2950's shunt, in amps, discharge-positive. NaN until the estimator has published.", "{=f32}", crate::soc::soc_data().map_or(f32::NAN, |soc| soc.get().shunt_current.as_amps()));
+                defmt_monitor::monitor!("AnalyzerDebug/Plate/shunt_current", desc = "Pack current off the 2950's shunt, in amps, discharge-positive. Mean across the last closed accumulator window. NaN until one has closed.", "{=f32}", crate::hv_plate::pack_current().map_or(f32::NAN, |current| current.get().as_amps()));
             }
 
             #[cfg(defmt_monitor)]

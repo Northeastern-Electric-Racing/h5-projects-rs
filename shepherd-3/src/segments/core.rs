@@ -3,7 +3,7 @@
 use static_cell::StaticCell;
 use embassy_time::{Timer};
 use super::chips::ADBMS6830B_NUM_CHIPS;
-// Only the diagnostics loop below uses these, and a rig does not run it.
+// Only the diagnostics loop below uses these, and it is compiled out under `hil`.
 #[cfg(not(feature = "hil"))]
 use super::chips::IndexByChip;
 #[cfg(not(feature = "hil"))]

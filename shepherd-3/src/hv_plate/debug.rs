@@ -50,6 +50,13 @@ pub async fn hv_plate_debug() {
             defmt_monitor::monitor!("HvPlate/PackCurrent", desc = "Pack current through the shunt, in amps. Positive is into the pack.", "{=f32}", current_voltage.pack_current.get::<ampere>());
             defmt_monitor::monitor!("HvPlate/BattVoltage", desc = "BATT-side voltage, in volts.", "{=f32}", current_voltage.batt_voltage.get::<volt>());
             defmt_monitor::monitor!("HvPlate/TsVoltage", desc = "Tractive system voltage, in volts.", "{=f32}", voltages.ts_voltage.get::<volt>());
+
+            // The same two quantities off the accumulator rather than a single conversion. Nothing
+            // consumes these yet: they are here to be compared against the instant pair on the rig,
+            // which is what decides whether `validated` should prefer them. Expect the same mean,
+            // visibly less noise, and half a window of lag.
+            defmt_monitor::monitor!("HvPlate/Accumulated/PackCurrent", desc = "Pack current averaged across one accumulator window, in amps, discharge positive. NaN until a window has closed -- under HIL that may be never, which is the risk in preferring this over HvPlate/PackCurrent.", "{=f32}", super::pack_current().map_or(f32::NAN, |current| current.get().get::<ampere>()));
+            defmt_monitor::monitor!("HvPlate/Accumulated/BattVoltage", desc = "BATT-side voltage averaged across one accumulator window, in volts. Needs no calibration, so it is good from the first closed window. NaN until one has.", "{=f32}", super::batt_voltage().map_or(f32::NAN, |voltage| voltage.get().get::<volt>()));
             defmt_monitor::monitor!("HvPlate/ShuntTemperature", desc = "Shunt thermistor temperature, in celsius.", "{=f32}", voltages.shunt_temperature.get::<degree_celsius>());
 
             defmt_monitor::monitor!("HvPlate/Accumulated/CurrentSumMicrovolts", desc = "Summed shunt voltage across ACCN conversions, in microvolts, discharge positive. A running total, never reset here.", "{=i32}", accumulated.current_sum_microvolts);

@@ -23,7 +23,7 @@ pub use debug::hv_plate_debug;
 pub use shunt::shunt_task;
 
 mod api {
-    use crate::helpers::stamped::Stamped;
+    use crate::helpers::stamped::{Observed, Stamped};
     use crate::units::{Current, Voltage};
 
     use super::{cache, shunt};
@@ -35,17 +35,27 @@ mod api {
     pub(crate) use super::core::relay::{RelayRequest, RelayState};
 
     /// TS voltage off the 2950's own divider behind GPO2.
-    pub(crate) fn ts_voltage() -> Option<Stamped<Voltage>> {
+    pub(crate) fn ts_voltage() -> Observed<Voltage> {
         cache::CACHE.voltages().reading().try_partial_get(|reading| Stamped::new(reading.nice().ts_voltage, reading.read_at()))
     }
 
-    /// BATT-side voltage, off the 2950's own divider.
-    pub(crate) fn instant_batt_voltage() -> Option<Stamped<Voltage>> {
+    /// BATT-side voltage averaged across one accumulator window
+    pub(crate) fn batt_voltage() -> Observed<Voltage> {
+        shunt::published::batt_voltage()
+    }
+
+    /// BATT-side voltage off a single VB1ADC conversion.
+    pub(crate) fn instant_batt_voltage() -> Observed<Voltage> {
         cache::CACHE.current_voltage().reading().try_partial_get(|reading| Stamped::new(reading.nice().batt_voltage, reading.read_at()))
     }
 
+    /// Pack current averaged across one accumulator window offset-corrected. Positive is discharge.
+    pub(crate) fn pack_current() -> Observed<Current> {
+        shunt::published::window_current()
+    }
+
     /// Pack current off a single conversion, offset-corrected. Positive is discharge.
-    pub(crate) fn instant_current() -> Option<Stamped<Current>> {
+    pub(crate) fn instant_current() -> Observed<Current> {
         shunt::published::instant()
     }
 

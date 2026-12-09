@@ -47,8 +47,8 @@ pub trait Decode: Copy {
         Instant::now()
     }
 
-    /// The model's clock at the same moment, for the one group that integrates over time. Taken
-    /// *after* the registers, because the HIL shim advances the model's clock on the back of that read.
+    /// Simulation time at the same moment, for the one group that integrates over time. Taken
+    /// *after* the registers, because the HIL shim advances the simulation clock on that read.
     #[cfg(feature = "hil")]
     fn sim_at() -> Option<Instant> {
         None
@@ -92,7 +92,7 @@ impl<N: Decode> Reading<N> {
         self.read_at
     }
 
-    /// The model's clock at the same moment, for the groups that declare one.
+    /// Simulation time at the same moment, for the groups that declare one.
     #[cfg(feature = "hil")]
     pub const fn sim_at(&self) -> Option<Instant> {
         self.sim_at
@@ -243,8 +243,7 @@ pub mod accumulated {
             }
         }
 
-        /// The one group integrated over rather than simply read, so on a rig its interval has to
-        /// be measured on the model's clock.
+        /// The one group integrated over rather than simply read, so its interval is measured in simulation time.
         #[cfg(feature = "hil")]
         fn sim_at() -> Option<embassy_time::Instant> {
             crate::hil::sim_time::now()

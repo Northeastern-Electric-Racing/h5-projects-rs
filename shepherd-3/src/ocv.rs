@@ -10,6 +10,7 @@ use crate::helpers::startup_cell::{StartupCell, UnwriteableStartupCell};
 use crate::pack::analyzer::CriticalCellValue;
 use crate::segments::{CellId, ChipId, IndexByCell, IndexByChip, IndexBySegment, NUM_CELLS_PER_SEGMENT, NUM_CELLS_TOTAL};
 use crate::units::{Current, Voltage, volt};
+use crate::pack::Source;
 
 /// Below this the pack counts as unloaded.
 const OCV_CURR_THRESH: Current = Current::from_amps(0.5_f32);
@@ -92,10 +93,10 @@ impl Tracker {
         use crate::pack::analyzer;
 
         // Whichever instrument is currently believed. A CAN reporter measures its own branch, not the pack.
-        let Some(sourced) = crate::validated::pack_current() else {
+        let Some(sourced) = crate::pack::pack_current_by_policy(&Source::PLATE_FIRST) else {
             return;
         };
-        let mut pack_current = sourced.get();
+        let mut pack_current = sourced.value.get();
 
         let ocv_update_allowed: bool = { pack_current.abs() < OCV_CURR_THRESH && crate::charging::charger_output_disabled() && !crate::charging::are_we_actively_balancing().as_bool() };
         self.rest_allowed = ocv_update_allowed;
@@ -114,8 +115,8 @@ impl Tracker {
             }
         }
 
-        // `OCV_TIMER_DURATION` is a dwell the cells relax through, so on a rig it is counted on the
-        // model's clock rather than the MCU's, and holds the timer cleared until the model answers.
+        // `OCV_TIMER_DURATION` is a dwell the cells relax through, so under HIL it is counted in
+        // simulation time, which also holds the timer cleared until that time is available.
         #[cfg(not(feature = "hil"))]
         let resting_at = ocv_update_allowed.then(Instant::now);
         #[cfg(feature = "hil")]
@@ -351,9 +352,9 @@ mod task {
                 let rest_clock = crate::hil::sim_time::now();
                 defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_timer_expired", desc = "Whether the rest timer has run out, so the OCV snapshot is being refreshed every cycle.", "{=bool}", rest_clock.is_some_and(|now| tracker.rest_timer.is_some_and(|deadline| deadline.past_at(now))));
                 #[cfg(feature = "hil")]
-                defmt_monitor::monitor!("AnalyzerDebug/Ocv/sim_clock", desc = "Whether the model's clock can be read. False until the rig has answered RDHILTIME, and while it is false the rest timer is held cleared so no OCV snapshot is taken.", "{=bool}", rest_clock.is_some());
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/sim_clock", desc = "Whether simulation time is available. False until RDHILTIME has been answered, and while it is false the rest timer is held cleared so no OCV snapshot is taken.", "{=bool}", rest_clock.is_some());
                 defmt_monitor::monitor!("AnalyzerDebug/Ocv/secs_since_settled", desc = "Seconds since the last OCV snapshot was taken. NaN if none has been taken yet.", "{=f32}", ocv().try_partial_get(|snapshot| snapshot.age().as_millis() as f32 / 1000.0).unwrap_or(f32::NAN));
-                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_current_source", desc = "Which instrument the current that judged rest came from. None until one has a fresh reading.", "{}", crate::validated::pack_current().map(|current| current.source()));
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_current_source", desc = "Which instrument the current that judged rest came from. None until one has a fresh reading.", "{}", crate::pack::pack_current_by_policy(&Source::PLATE_FIRST).map(|current| current.from));
             }
         }
     }
