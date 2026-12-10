@@ -38,12 +38,8 @@ uom = {
 }
 
 strum = { version = "0.28.0", default-features = false, features = ["derive"] }
-# LOCAL TESTING ONLY (crash-handler, firmware-rs#58): both point at a local firmware-rs checkout, so only one
-# can-handler gets compiled. Before opening the PR, put the git can-handler line back and point crash-handler at
-# `{ git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop" }`.
-# can-handler = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop", default-features = false }
-can-handler = { path = "../firmware-rs/platform/can-handler" }
-crash-handler = { path = "../firmware-rs/platform/crash-handler" }
+can-handler = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop", default-features = false }
+crash-handler = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop", default-features = false }
 cangen = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop" } 
 nereth = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop" }
 

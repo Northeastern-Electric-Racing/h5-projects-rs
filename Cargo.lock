@@ -428,6 +428,7 @@ dependencies = [
 [[package]]
 name = "crash-handler"
 version = "0.1.0"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#c882ecc38957a170265f969f21e24f42c6c45b8e"
 dependencies = [
  "can-handler",
  "cortex-m",
