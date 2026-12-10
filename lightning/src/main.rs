@@ -8,6 +8,7 @@ mod sensors;
 mod statemachine;
 
 use core::fmt::Write;
+use core::ptr;
 use cortex_m::peripheral::SCB;
 use cortex_m_rt::{ExceptionFrame, exception};
 use defmt::debug;
@@ -16,6 +17,7 @@ use embassy_executor::Spawner;
 use embassy_stm32::exti::{self, ExtiInput};
 use embassy_stm32::gpio::{Level, Output, Pull, Speed};
 use embassy_stm32::interrupt;
+use embassy_stm32::pac;
 use embassy_stm32::spi::Spi;
 use embassy_stm32::time::Hertz;
 use embassy_stm32::usart::Uart;
@@ -35,9 +37,24 @@ bind_interrupts!(struct IrqsUsart {
     GPDMA1_CHANNEL3 => dma::InterruptHandler<peripherals::GPDMA1_CH3>;
     EXTI3 => exti::InterruptHandler<interrupt::typelevel::EXTI3>;
 });
+const COLDFLAG_ADDR: u32 = 0xA0000; // How do I pick this addr?
+const COLDFLAG_VAL: u32 = 0xC01DB001;
+unsafe fn is_coldboot() -> bool {
+    let p = COLDFLAG_ADDR as *const u32;
+    unsafe { ptr::read(p) != COLDFLAG_VAL }
+}
+
+unsafe fn set_booted() {
+    let p = COLDFLAG_ADDR as *mut u32;
+    unsafe { ptr::write(p, COLDFLAG_VAL) };
+}
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) -> ! {
+    unsafe {
+        info!("coldboot: {}", is_coldboot());
+        set_booted();
+    };
     info!("Initializing wheel...");
 
     let mut config = Config::default();
