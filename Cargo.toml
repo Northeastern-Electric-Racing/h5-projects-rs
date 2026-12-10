@@ -39,6 +39,7 @@ uom = {
 
 strum = { version = "0.28.0", default-features = false, features = ["derive"] }
 can-handler = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop", default-features = false }
+crash-handler = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop", default-features = false }
 cangen = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop" } 
 nereth = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop" }
 
