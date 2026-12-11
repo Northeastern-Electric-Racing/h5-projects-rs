@@ -28,7 +28,7 @@ strum.workspace = true
 
 cangen.workspace = true
 can-handler.workspace = true
-nereth = { path = "/home/caiod/NER/firmware-rs/platform/nereth" }
+nereth.workspace = true
 
 lsm6dsv16x-ner.workspace = true
 
