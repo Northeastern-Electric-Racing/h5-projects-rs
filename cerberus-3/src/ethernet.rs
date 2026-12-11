@@ -2,17 +2,13 @@
 //! `ethernet::try_publish(topic, values)`. It never blocks and returns false if
 //! the queue is full.
 
-use core::str::Bytes;
-
 use embassy_executor::Spawner;
 use embassy_stm32::gpio::{Level, Output, Speed};
 use embassy_stm32::{Peri, peripherals};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::Timer;
-use nereth::{NerEth, topics, IntoNerMessage};
-
-use crate::const_str_eq;
+use nereth::{NerEth, topics};
 use crate::{faults, faults::Fault};
 
 const ID: u8 = 4;
