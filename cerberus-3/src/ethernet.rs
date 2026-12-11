@@ -36,8 +36,8 @@ pub struct EthernetResources {
 topics! {
     Acceleration => "VCU_Ethernet/A/Acceleration", "mg";
     Gyro         => "VCU_Ethernet/A/Gyro",         "mdps";
-    GitHash      => "NER/Literate/Git_Hash",       "";
-    GitDirty      => "NER/Literate/Git_Dirty",     "";
+    GitHash      => "NER/LiteratalData/GitInfo/VCU/Git_Hash",       "";
+    GitDirty      => "NER/LiteratalData/GitInfo/VCU/Git_Dirty",     "";
 }
 
 pub static OUTGOING: Channel<CriticalSectionRawMutex, Packet, 8> = Channel::new();
