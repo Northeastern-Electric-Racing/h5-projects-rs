@@ -300,8 +300,8 @@ async fn main(spawner: Spawner) -> ! {
         Timer::after_millis(500).await;
 
         info!("SENDING GIT INFO!");
-        try_publish(ethernet::Topic::GitHash, ethernet::Values::Str(GIT_HASH));
-        try_publish(ethernet::Topic::GitDirty, ethernet::Values::Str(GIT_DIRTY));
+        try_publish(ethernet::PubTopic::GitHash, GIT_HASH);
+        try_publish(ethernet::PubTopic::GitDirty, GIT_DIRTY);
     }
 }
 
