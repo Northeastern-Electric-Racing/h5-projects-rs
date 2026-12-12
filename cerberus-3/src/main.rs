@@ -29,14 +29,18 @@ mod shutdown;
 mod statemachine;
 
 use crate::can::can_inbox_task;
+use crate::ethernet::try_publish;
+use crate::pedals::analog::AdcPedalsResources;
 use crate::peripherals::{I2C2Resources, SPI2Resources};
 use crate::shutdown::ShutdownInputs;
 use crate::shutdown::report_shutdown_task;
 use adc::{Adc1Resources, adc1_task};
 use can::CanPins;
 use efuses::{EfusePins, efuse_task};
-use pedals::analog::AdcPedalsResources;
 use pedals::pedals_task;
+
+const GIT_HASH: &str = env!("GIT_HASH");
+const GIT_DIRTY: &str = env!("GIT_DIRTY");
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) -> ! {
@@ -89,7 +93,6 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     let p = embassy_stm32::init(config);
-
     // CAN
     let (can_tx_half, can_rx_half, outgoing_receiver, outgoing_sender, incoming_sender) =
         can::init(CanPins {
@@ -130,7 +133,7 @@ async fn main(spawner: Spawner) -> ! {
                 tx_en: p.PA5,
                 sma: p.ETH_SMA,
                 mdio: p.PA2,
-                mdc: p.PC1,
+                mdc: p.PC1, 
             },
         )
         .expect("Failed to spawn ethernet::ethernet_task()."),
@@ -295,6 +298,10 @@ async fn main(spawner: Spawner) -> ! {
         debug::disable_red_led();
         debug::enable_green_led();
         Timer::after_millis(500).await;
+
+        info!("SENDING GIT INFO!");
+        try_publish(ethernet::PubTopic::GitHash, GIT_HASH);
+        try_publish(ethernet::PubTopic::GitDirty, GIT_DIRTY);
     }
 }
 

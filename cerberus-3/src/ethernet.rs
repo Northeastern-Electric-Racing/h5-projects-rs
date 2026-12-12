@@ -12,7 +12,7 @@ use embassy_stm32::{Peri, peripherals};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::Timer;
-use nereth::{NerEth, publishers, subscribers};
+use nereth::{NerEth, Values, publishers, subscribers};
 
 const ID: u8 = 4;
 
@@ -35,6 +35,8 @@ pub struct EthernetResources {
 publishers! {
     Acceleration => "VCU_Ethernet/A/Acceleration", "mg";
     Gyro         => "VCU_Ethernet/A/Gyro",         "mdps";
+    GitHash      => "NER/LiteralData/GitInfo/VCU/GIT_HASH";
+    GitDirty     => "NER/LiteralData/GitInfo/VCU/GIT_DIRTY";
 }
 
 subscribers! {
@@ -47,9 +49,8 @@ pub static OUTGOING: Channel<CriticalSectionRawMutex, Packet<3>, 8> = Channel::n
 /// Decoded messages received from the network, tagged with their topic.
 pub static INCOMING: Channel<CriticalSectionRawMutex, Incoming, 8> = Channel::new();
 
-/// Queues values for publishing. Never blocks; returns false if the queue is full.
-pub fn try_publish(topic: PubTopic, values: [f32; 3]) -> bool {
-    OUTGOING.try_send(Packet { topic, values }).is_ok()
+pub fn try_publish(topic: PubTopic, values: impl Into<Values<3>>) -> bool {
+    OUTGOING.try_send(Packet { topic, values: values.into() }).is_ok()
 }
 
 #[embassy_executor::task]
