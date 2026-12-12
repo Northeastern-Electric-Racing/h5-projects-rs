@@ -191,18 +191,16 @@ mod locks {
         }
 
         /// Sets the debounce start, queues the fault and sets the debounce if expired
-        fn debounce(&mut self, fault: Locks, condition: bool, time: &Duration) {
-            let i = fault as usize;
+        fn debounce(&mut self, fault: Locks, condition: bool, dur: Duration) {
+            let slot = &mut self.debouncers[fault as usize];
             if condition {
-                if self.debouncers[i].is_none() {
-                    self.debouncers[i] = Some(Instant::now());
-                }
-                if self.debouncers[i].unwrap().elapsed().ge(time) {
+                let start = *slot.get_or_insert_with(Instant::now);
+                if start.elapsed() > dur {
                     self.set_lock(fault);
-                    self.queue_fault(fault)
+                    self.queue_fault(fault);
                 }
             } else {
-                self.debouncers[i] = None;
+                *slot = None;
                 self.unset_lock(fault);
             }
         }
@@ -215,12 +213,12 @@ mod locks {
             let open_circuit_fault = (brake1_voltage
                 > BRAKE_SENSOR_IRREGULAR_HIGH + BRAKE_THRESHOLD_TOLERANCE)
                 || (brake2_voltage > BRAKE_SENSOR_IRREGULAR_HIGH + BRAKE_THRESHOLD_TOLERANCE);
-            self.debounce(Locks::BrakeOc, open_circuit_fault, &BRAKE_FAULT_DEBOUNCE);
+            self.debounce(Locks::BrakeOc, open_circuit_fault, BRAKE_FAULT_DEBOUNCE);
 
             let short_circuit_fault = (brake1_voltage
                 < BRAKE_SENSOR_IRREGULAR_LOW - BRAKE_THRESHOLD_TOLERANCE)
                 || (brake2_voltage < BRAKE_SENSOR_IRREGULAR_LOW - BRAKE_THRESHOLD_TOLERANCE);
-            self.debounce(Locks::BrakeSc, short_circuit_fault, &BRAKE_FAULT_DEBOUNCE);
+            self.debounce(Locks::BrakeSc, short_circuit_fault, BRAKE_FAULT_DEBOUNCE);
         }
 
         pub(super) fn calculate_accel_fault(
@@ -232,14 +230,14 @@ mod locks {
             let open_circuit_fault = (accel1_voltage
                 > MAX_VOLTS_UNSCALED - APPS_THRESHOLD_TOLERANCE)
                 || (accel2_voltage > MAX_VOLTS_UNSCALED - APPS_THRESHOLD_TOLERANCE);
-            self.debounce(Locks::AccelOc, open_circuit_fault, &PEDAL_FAULT_DEBOUNCE);
+            self.debounce(Locks::AccelOc, open_circuit_fault, PEDAL_FAULT_DEBOUNCE);
 
             let short_circuit_fault = (accel1_voltage < MIN_APPS1_VOLTS - APPS_THRESHOLD_TOLERANCE)
                 || (accel2_voltage < MIN_APPS2_VOLTS - APPS_THRESHOLD_TOLERANCE);
-            self.debounce(Locks::AccelSc, short_circuit_fault, &PEDAL_FAULT_DEBOUNCE);
+            self.debounce(Locks::AccelSc, short_circuit_fault, PEDAL_FAULT_DEBOUNCE);
 
             let pedal_diff_fault = accel_diff_ratio > PEDAL_DIFF_THRESH;
-            self.debounce(Locks::AccelDiff, pedal_diff_fault, &PEDAL_FAULT_DEBOUNCE);
+            self.debounce(Locks::AccelDiff, pedal_diff_fault, PEDAL_FAULT_DEBOUNCE);
         }
 
         pub(super) fn calculate_bspd_fault(
