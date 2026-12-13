@@ -11,6 +11,11 @@ impl Debouncer {
         Self { armed_at: None }
     }
 
+    /// Clears any arm in progress, so the next hold starts counting from scratch.
+    pub const fn reset(&mut self) {
+        self.armed_at = None;
+    }
+
     pub fn calculate(&mut self, input: bool, period: Duration, now: Instant) -> bool {
         match (input, self.armed_at) {
             (false, _) => {

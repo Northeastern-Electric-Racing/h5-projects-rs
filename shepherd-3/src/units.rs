@@ -50,6 +50,10 @@ pub mod voltage {
         pub const fn from_volts(value: f32) -> Self {
             Self::from_inner(consts::from_volts(value))
         }
+        /// Creates a `Voltage` from a value in uV.
+        pub const fn from_microvolts(value: f32) -> Self {
+            Self::from_inner(consts::from_microvolts(value))
+        }
         /// Creates a `Voltage` from a value in mV.
         pub const fn from_millivolts(value: f32) -> Self {
             Self::from_inner(consts::from_millivolts(value))
@@ -229,6 +233,10 @@ pub mod resistance {
         pub const fn from_ohms(value: f32) -> Self {
             Self::from_inner(consts::from_ohms(value))
         }
+        /// Creates a `Resistance` from a value in uOhms.
+        pub const fn from_microohms(value: f32) -> Self {
+            Self::from_inner(consts::from_microohms(value))
+        }
         /// Creates a `Resistance` from a value in mOhms.
         pub const fn from_milliohms(value: f32) -> Self {
             Self::from_inner(consts::from_milliohms(value))
@@ -248,6 +256,11 @@ pub mod resistance {
         /// Creates a new `Resistance` from a `UomResistance`.
         pub const fn from_inner(inner: UomResistance) -> Self {
             Self { ohms: inner.value }
+        }
+        /// This resistance as a whole number of nanoohms, rounded. For the integer paths that have to
+        /// stay exact and so cannot carry the `f32`. Only meaningful for a positive resistance.
+        pub const fn round_to_nanoohms(self) -> i64 {
+            (self.ohms / consts::scalers::NANO + 0.5_f32) as i64
         }
     }
 }
@@ -579,6 +592,8 @@ pub mod consts {
 
     /// Scalers for SI prefixes.
     pub mod scalers {
+        pub const NANO: f32 = 1e-9;
+        pub const MICRO: f32 = 1e-6;
         pub const MILLI: f32 = 1e-3;
         pub const KILO: f32 = 1e3;
         pub const MEGA: f32 = 1e6;
@@ -589,6 +604,10 @@ pub mod consts {
     pub const fn from_volts(value: f32) -> UomVoltage {
         // uom's base si unit is volts, so you are able to just pass the value straight in.
         UomVoltage { dimension: PhantomData, units: PhantomData, value }
+    }
+    /// Creates a `UomVoltage` from a value in uV.
+    pub const fn from_microvolts(value: f32) -> UomVoltage {
+        from_volts(value * scalers::MICRO)
     }
     /// Creates a `UomVoltage` from a value in mV.
     pub const fn from_millivolts(value: f32) -> UomVoltage {
@@ -608,6 +627,10 @@ pub mod consts {
     pub const fn from_ohms(value: f32) -> UomResistance {
         // uom's base si unit is ohms, so you are able to just pass the value straight in.
         UomResistance { dimension: PhantomData, units: PhantomData, value }
+    }
+    /// Creates a `UomResistance` from a value in uOhms.
+    pub const fn from_microohms(value: f32) -> UomResistance {
+        from_ohms(value * scalers::MICRO)
     }
     /// Creates a `UomResistance` from a value in mOhms.
     pub const fn from_milliohms(value: f32) -> UomResistance {

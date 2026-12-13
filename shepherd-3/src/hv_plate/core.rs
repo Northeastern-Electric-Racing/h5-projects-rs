@@ -4,15 +4,18 @@ use adbms2950::chip::commands;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 use static_cell::StaticCell;
 
+use super::alias;
 use super::cache::{self, UpdateError};
 use super::isospi_recovery;
-use super::precharge;
-use super::soc;
 use crate::broadcast::Broadcast;
 use crate::helpers::deadline::Deadline;
 use crate::job_diagnostics::JobDiagnosticsContainer;
+use adbms2950::chip::registers::config_a::types::AccumulatorDepth;
 use adbms2950::line::Error;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
+
+/// Accumulation depth (`ACCN`), written into ConfigA's `ACCI` by [`HvPlate::startup`].
+pub const ACCUMULATOR_DEPTH: AccumulatorDepth = AccumulatorDepth::Samples32;
 
 #[cfg(not(feature = "hil"))]
 embassy_stm32::bind_interrupts!(struct Irqs {
@@ -22,41 +25,32 @@ embassy_stm32::bind_interrupts!(struct Irqs {
     GPDMA1_CHANNEL7 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::GPDMA1_CH7>;
 });
 
-pub mod alias {
+/// What left the chip's configuration no longer trustworthy.
+#[derive(Copy, Clone, defmt::Format)]
+enum Cause {
+    /// Never configured since power-up.
+    ColdStart,
+    /// The command counter says the chip restarted and threw its configuration away.
     #[cfg(not(feature = "hil"))]
-    use embassy_stm32::{
-        gpio::Output,
-        mode::Async,
-        spi::{Spi, mode::Master},
-    };
-    #[cfg(not(feature = "hil"))]
-    use embassy_time::Delay;
-    #[cfg(not(feature = "hil"))]
-    use embedded_hal_bus::spi::ExclusiveDevice;
-
-    /// Type alias representing a SPI controller that implements `SpiDevice` from `embedded_hal_async`.
-    ///
-    /// Must be built with `ExclusiveDevice::new`, not `new_no_delay`: the driver's wake-up pulse
-    /// is a delay-only transaction and panics without delay support.
-    #[cfg(feature = "hil")]
-    pub type SpiDevice = super::super::hil::HilDevice;
-    #[cfg(not(feature = "hil"))]
-    pub type SpiDevice = ExclusiveDevice<Spi<'static, Async, Master>, Output<'static>, Delay>;
-
-    /// The error type our `SpiDevice` produces.
-    pub type SpiError = <SpiDevice as embedded_hal_async::spi::ErrorType>::Error;
-
-    /// Type alias representing one isoSPI line to our ADBMS2950B.
-    pub type Line = adbms2950::line::Line<SpiDevice>;
-
-    /// Type alias for the stateful API over both lines.
-    pub type Api = adbms2950::api::Api<SpiDevice>;
+    ChipReset,
+    /// Recovery moved comms to the other isoSPI port.
+    LineSwitch,
 }
 
-/// Holds the ADBMS2950B device api
+/// State of the chip after running the service.
+pub enum ChipState {
+    /// Configured, and untouched this pass.
+    Steady,
+    /// Reconfigured this pass.
+    Restarted,
+    /// Not configured.
+    Unconfigured,
+}
+
 struct HvPlate {
-    /// isoSPI break detection and recovery.
     recovery_service: isospi_recovery::Service,
+    /// Whether [`Self::configure`] has landed and nothing has undone it since.
+    configured: bool,
     api: &'static mut alias::Api,
 }
 
@@ -82,87 +76,129 @@ impl HvPlate {
             (line_a, line_b)
         };
         #[cfg(feature = "hil")]
-        let (line_a, line_b) = (alias::Line::new(super::hil::HilDevice::new(r)), alias::Line::new(super::hil::HilDevice::disabled()));
+        let (line_a, line_b) = (alias::Line::new(crate::hil::hv_plate::device(r)), alias::Line::new(crate::hil::HilDevice::disabled()));
 
         static API: StaticCell<alias::Api> = StaticCell::new();
         let api: &'static mut alias::Api = API.init(alias::Api::new(line_a, line_b));
 
-        Self { api, recovery_service: isospi_recovery::Service::new(Instant::now()) }
+        Self {
+            api,
+            recovery_service: isospi_recovery::Service::new(Instant::now()),
+            configured: false,
+        }
     }
 
     /// Keeps the chip configured and the isoSPI link on a working port.
-    /// Returns true if restarted the chip
-    async fn run_service(&mut self) -> bool {
-        let startup = async |api: &mut alias::Api| -> Result<(), Error<alias::SpiError>> {
-            use adbms2950::chip::registers::config_a::{ConfigA, types::*};
+    async fn run_service(&mut self) -> ChipState {
+        let recovery_action = self.recovery_service.tick(self.api, Instant::now());
 
-            #[cfg(not(feature = "hil"))]
-            {
-                // Reset to a known state and wait out the regulator startup.
-                api.reset().await?;
+        let report = if self.recovery_service.state().is_exhausted() { crate::faults::PassFailAction::NotifyBad } else { crate::faults::PassFailAction::NotifyOkay };
+        let _ = crate::faults::try_queue(crate::faults::FaultCommand::HvPlateCommsFault(report));
 
-                // Measurements before the references are up are not trustworthy.
-                api.wait_for_reference().await?;
-            }
-
-            // Set up ConfigA
-            let config_a = const {
-                ConfigA::new()
-                    // BATT and TS dividers sit on the 1.25 V rail, the shunt thermistor on ground.
-                    .with_vs1(VoltageReferenceWide::Vref1p25)
-                    .with_vs2(VoltageReferenceWide::Vref1p25)
-                    .with_vs7(VoltageReference::Sgnd)
-                    .with_acci(soc::ACCUMULATOR_DEPTH)
-                    // Enables HV sense dividers, so TS and BATT can be read
-                    .with_gpo2c(GpoOutputState::Driven)
-                    .with_gpo2od(GpoDriveMode::PushPull)
-                    // HV control relay, open drain and active low. Starts released.
-                    .with_gpo4c(GpoOutputState::Driven)
-                    .with_gpo4od(GpoDriveMode::OpenDrain)
-            };
-            api.set_configa(config_a).await?;
-
-            // Fault latches power up asserted. Clear them or everything reads as a live fault.
-            api.write(adbms2950::chip::registers::flag::Flag::new().with_thsd(true)).await?;
-
-            // Start continuous conversion. ACCI only relatches on ADI1, so this must stay after
-            // `set_configa`.
-            api.command(commands::adc::adi1(commands::adc::Redundancy::Enabled, commands::adc::Acquisition::Continuous, commands::adc::Diagnostic::Normal, commands::adc::OpenWire::Off)).await?;
-
-            // Wait for the IxADC to finish calibrating
-            {
-                use adbms2950::chip::registers::status::{Status, types::InitializationStatus};
-
-                let deadline = Instant::now() + Duration::from_millis(adbms2950::line::conversion_times::IXADC_INIT_MAX_MS as u64);
-
-                loop {
-                    if let Ok(status) = api.read::<Status>().await
-                        && status.i1cal() == InitializationStatus::Complete
-                    {
-                        break;
-                    }
-
-                    if Instant::now() >= deadline {
-                        defmt::warn!("HvPlate: startup: I1CAL never asserted within tIxADC_INIT; continuing anyway.");
-                        break;
-                    }
-
-                    Timer::after_millis(1).await;
-                }
-            }
-
-            defmt::info!("HvPlate: startup complete.");
-
-            Ok(())
+        let Some(cause) = self.needs_configure(recovery_action) else {
+            return ChipState::Steady;
         };
 
-        self.recovery_service.run(self.api, startup).await
+        if let Err(err) = self.configure().await {
+            defmt::error!("HvPlate: configure failed ({}), will retry next cycle. Error: {}", cause, err);
+            return ChipState::Unconfigured;
+        }
+
+        ChipState::Restarted
     }
 
-    /// Drives the HV control relay on GPO4. Active low, open drain: pulled low energizes the coil.
-    ///
-    /// `Ok(())` only means the transaction went out; a write the chip drops on PEC also returns
-    /// `Ok`. [`Self::read_relay_state`] is what confirms it took.
+    /// Why the chip needs configuring, or `None` if it is configured and nothing has disturbed it.
+    fn needs_configure(&self, action: isospi_recovery::Action) -> Option<Cause> {
+        if !self.configured {
+            return Some(Cause::ColdStart);
+        }
+
+        // HIL does not maintain a command counter.
+        #[cfg(not(feature = "hil"))]
+        if self.api.device().suspected_reset() {
+            defmt::warn!("HvPlate: chip reported command counter 0 while we expected {}; reconfiguring.", self.api.device().expected_command_counter());
+            return Some(Cause::ChipReset);
+        }
+
+        if let isospi_recovery::Action::Reconfigure = action {
+            return Some(Cause::LineSwitch);
+        }
+
+        None
+    }
+
+    /// Brings the chip from reset to a state where its readings mean something, and records whether it got there.
+    async fn configure(&mut self) -> Result<(), Error<alias::SpiError>> {
+        use adbms2950::chip::registers::config_a::{ConfigA, types::*};
+        use adbms2950::chip::registers::config_b::{ConfigB, types::OC_THRESHOLD_DISABLED};
+
+        self.configured = false;
+        let api = &mut *self.api;
+
+        #[cfg(not(feature = "hil"))]
+        {
+            // Reset to a known state and wait out the regulator startup.
+            api.reset().await?;
+
+            // Measurements before the references are up are not trustworthy.
+            api.wait_for_reference().await?;
+        }
+
+        // Set up ConfigA
+        let config_a = const {
+            ConfigA::new()
+                // BATT and TS dividers sit on the 1.25 V rail, the shunt thermistor on ground.
+                .with_vs1(VoltageReferenceWide::Vref1p25)
+                .with_vs2(VoltageReferenceWide::Vref1p25)
+                .with_vs7(VoltageReference::Sgnd)
+                .with_acci(ACCUMULATOR_DEPTH)
+                // Enables HV sense dividers, so TS and BATT can be read
+                .with_gpo2c(GpoOutputState::Driven)
+                .with_gpo2od(GpoDriveMode::PushPull)
+                // HV control relay, open drain and active low. Starts released.
+                .with_gpo4c(GpoOutputState::Driven)
+                .with_gpo4od(GpoDriveMode::OpenDrain)
+        };
+        api.set_configa(config_a).await?;
+
+        // Set up ConfigB.
+        let config_b = const { ConfigB::new().with_oc1th(OC_THRESHOLD_DISABLED).with_oc2th(OC_THRESHOLD_DISABLED).with_oc3th(OC_THRESHOLD_DISABLED) };
+        api.set_configb(config_b).await?;
+
+        // Fault latches power up asserted. Clear them or everything reads as a live fault.
+        api.write(adbms2950::chip::registers::flag::Flag::new().with_thsd(true)).await?;
+
+        // Start continuous conversion. ACCI only relatches on ADI1, so this must stay after `set_configa`.
+        api.command(commands::adc::adi1(commands::adc::Redundancy::Enabled, commands::adc::Acquisition::Continuous, commands::adc::Diagnostic::Normal, commands::adc::OpenWire::Off)).await?;
+
+        // Wait for the IxADC to finish calibrating
+        {
+            use adbms2950::chip::registers::status::{Status, types::InitializationStatus};
+
+            let deadline = Instant::now() + Duration::from_millis(adbms2950::line::conversion_times::IXADC_INIT_MAX_MS as u64);
+
+            loop {
+                if let Ok(status) = api.read::<Status>().await
+                    && status.i1cal() == InitializationStatus::Complete
+                {
+                    break;
+                }
+
+                if Instant::now() >= deadline {
+                    defmt::warn!("HvPlate: startup: I1CAL never asserted within tIxADC_INIT; continuing anyway.");
+                    break;
+                }
+
+                Timer::after_millis(1).await;
+            }
+        }
+
+        self.configured = true;
+        defmt::info!("HvPlate: startup complete.");
+        Ok(())
+    }
+
+    /// Drives the HV control relay on GPO4, active low. `Ok` only means the write went out -- [`Self::read_relay_state`] is what confirms it took.
     async fn set_hv_relay(&mut self, energized: bool) -> Result<(), Error<alias::SpiError>> {
         use adbms2950::chip::registers::config_a::types::GpoOutputState;
 
@@ -171,19 +207,34 @@ impl HvPlate {
         self.api.modify_configa(|cfg| cfg.with_gpo4c(wanted)).await
     }
 
-    /// What GPO4 is actually set to, read back from CFGA.
-    ///
-    /// The only check on the driver's cached configuration: `suspected_reset` fires on a counter
-    /// of 0, and a write dropped on PEC leaves it one behind, which nothing acts on.
+    /// What GPO4 is actually set to, read back from CFGA. The only check on the driver's cached configuration.
     async fn read_relay_state(&mut self) -> Result<relay::RelayState, Error<alias::SpiError>> {
         use adbms2950::chip::registers::config_a::{ConfigA, types::GpoOutputState};
 
-        // GPO4 only: `REFUP` and `SNAPST` are read-only bits in this writable group, so a
-        // whole-register read-back never matches what was written.
+        // GPO4 only: `REFUP` and `SNAPST` are read-only bits here, so a whole-register read-back never matches what was written.
         Ok(match self.api.read::<ConfigA>().await?.gpo4c() {
             GpoOutputState::PulledLow => relay::RelayState::Closed,
             GpoOutputState::Driven => relay::RelayState::Open,
         })
+    }
+
+    /// Emits device health to `defmt_monitor`.
+    fn log_diagnostics(&self) {
+        let api = &self.api;
+        let device = api.device();
+        defmt_monitor::monitor!("HvPlate/IsoSpi/ServiceState", desc = "isoSPI link monitor state: Healthy, Verifying, Exhausted.", "{}", self.recovery_service.state());
+        defmt_monitor::monitor!("HvPlate/IsoSpi/ErrorsInWindow", desc = "PEC failures accumulated since the detector last re-baselined. A spike over 0 arms a 1500 ms window; over 16 when it closes declares a break.", "{=u32}", self.recovery_service.errors_in_window(api));
+        defmt_monitor::monitor!("HvPlate/Device/ActiveLine", desc = "Which isoSPI line is currently in use. The service switches this when a line's failure rate goes over threshold.", "{}", api.active_line());
+        defmt_monitor::monitor!("HvPlate/Device/LineAErrorCount", desc = "Transactions that have failed on isoSPI line A since boot.", "{=u32}", api.line_error_count(adbms2950::api::LineId::A));
+        defmt_monitor::monitor!("HvPlate/Device/LineBErrorCount", desc = "Transactions that have failed on isoSPI line B since boot.", "{=u32}", api.line_error_count(adbms2950::api::LineId::B));
+        defmt_monitor::monitor!("HvPlate/Device/PecSuccessCount", desc = "Reads whose data PEC verified, since boot.", "{=u32}", device.pec_success_count());
+        defmt_monitor::monitor!("HvPlate/Device/PecFailedCount", desc = "Reads whose data PEC did not verify, since boot.", "{=u32}", device.pec_failed_count());
+        #[cfg(not(feature = "hil"))]
+        {
+            defmt_monitor::monitor!("HvPlate/Device/ExpectedCommandCounter", desc = "Command counter we expect the chip to report next.", "{=u8}", device.expected_command_counter());
+            defmt_monitor::monitor!("HvPlate/Device/ReportedCommandCounter", desc = "Command counter the chip reported on the most recent read. 255 if it has never been read.", "{=u8}", device.reported_command_counter().unwrap_or(u8::MAX));
+        }
+        defmt_monitor::monitor!("HvPlate/Device/SuspectedReset", desc = "True if the chip reported counter 0 unexpectedly, meaning it rebooted and lost its configuration.", "{=bool}", device.suspected_reset());
     }
 }
 
@@ -201,20 +252,40 @@ pub mod relay {
         Closed,
     }
 
+    /// What something outside the plate is asking GPO4 to do.
+    #[atomic_enum]
+    #[derive(PartialEq, Eq, defmt::Format)]
+    pub enum RelayRequest {
+        Open = 0,
+        Closed,
+    }
+
     static STATE: AtomicRelayState = AtomicRelayState::new(RelayState::Unknown);
+
+    /// Open until something asks otherwise: the fail-safe direction for a contactor.
+    static REQUESTED: AtomicRelayRequest = AtomicRelayRequest::new(RelayRequest::Open);
 
     pub(super) fn store(state: RelayState) {
         STATE.store(state, Ordering::Relaxed);
     }
 
-    /// What CFGA last reported about GPO4. [`RelayState::Unknown`] means it is genuinely
-    /// unknown: nothing written yet, or the last write or read-back failed.
+    /// What CFGA last reported about GPO4. [`RelayState::Unknown`] means nothing written yet, or the last write or read-back failed.
     pub fn state() -> RelayState {
         STATE.load(Ordering::Relaxed)
     }
+
+    /// Read by [`super::task::hv_plate_task`] on each pass.
+    pub(super) fn requested() -> RelayRequest {
+        REQUESTED.load(Ordering::Relaxed)
+    }
+
+    /// Asks the plate to open or close the relay, applied on its next pass.
+    pub fn request(request: RelayRequest) {
+        REQUESTED.store(request, Ordering::Relaxed);
+    }
 }
 
-pub mod jobs {
+mod jobs {
     use crate::job_diagnostics;
 
     use super::*;
@@ -224,10 +295,7 @@ pub mod jobs {
     const CONVERSION_TIMEOUT: Duration = Duration::from_millis(100);
 
     impl HvPlate {
-        /// Reads pack current, the accumulators, and FLAG inside one SNAP window.
-        ///
-        /// One window because FLAG's `i1cnt` counts the conversions the accumulator sums; read
-        /// at different instants the coulomb count drifts.
+        /// Reads pack current, the accumulators, and FLAG inside one SNAP window: FLAG's `i1cnt` counts the conversions the accumulator sums, so split reads drift the coulomb count.
         pub async fn job_update_snap_registers(&mut self) -> Result<(), UpdateError> {
             static DIAGNOSTICS: JobDiagnosticsContainer = JobDiagnosticsContainer::new();
             let run = DIAGNOSTICS.start();
@@ -236,10 +304,9 @@ pub mod jobs {
 
             // Run commands in async block so fail here still tries to unsnap
             let reads = async {
-                cache::CACHE.update_flag(self.api).await?;
-                #[cfg(not(feature = "hil"))]
-                cache::CACHE.update_accumulated(self.api).await?;
-                cache::CACHE.update_current_voltage(self.api).await?;
+                cache::CACHE.flag().update(self.api).await?;
+                cache::CACHE.accumulated().update(self.api).await?;
+                cache::CACHE.current_voltage().update(self.api).await?;
                 Ok::<(), UpdateError>(())
             }
             .await;
@@ -253,9 +320,7 @@ pub mod jobs {
             Ok(())
         }
 
-        /// Converts the voltage channels and reads TS voltage (V2) and the shunt thermistor (V7).
-        ///
-        /// One round-robin sweep covers both channels, so it is one conversion and two reads.
+        /// Converts the voltage channels and reads TS voltage (V2) and the shunt thermistor (V7) -- one round-robin sweep covers both.
         pub async fn job_update_voltage_registers(&mut self) -> Result<(), UpdateError> {
             static DIAGNOSTICS: JobDiagnosticsContainer = JobDiagnosticsContainer::new();
             let run = DIAGNOSTICS.start();
@@ -265,7 +330,7 @@ pub mod jobs {
             self.api.command(commands::adc::adv(commands::adc::OpenWireVoltage::Off, commands::adc::VoltageChannel::RoundRobinCh0ToCh8)).await.map_err(UpdateError::ConversionError)?;
             #[cfg(not(feature = "hil"))]
             self.api.adv_autoconvert(commands::adc::OpenWireVoltage::Off, commands::adc::VoltageChannel::RoundRobinCh0ToCh8, CONVERSION_TIMEOUT).await.map_err(UpdateError::ConversionError)?;
-            cache::CACHE.update_voltages(self.api).await?;
+            cache::CACHE.voltages().update(self.api).await?;
 
             job_diagnostics::log_job_diagnostics!("HvPlate", "job_update_voltage_registers", run.finish());
 
@@ -282,7 +347,7 @@ pub mod jobs {
             self.api.command(commands::adc::adx()).await.map_err(UpdateError::ConversionError)?;
             #[cfg(not(feature = "hil"))]
             self.api.adx_autoconvert(CONVERSION_TIMEOUT).await.map_err(UpdateError::ConversionError)?;
-            cache::CACHE.update_aux(self.api).await?;
+            cache::CACHE.aux().update(self.api).await?;
 
             job_diagnostics::log_job_diagnostics!("HvPlate", "job_update_aux_registers", run.finish());
 
@@ -294,7 +359,7 @@ pub mod jobs {
             static DIAGNOSTICS: JobDiagnosticsContainer = JobDiagnosticsContainer::new();
             let run = DIAGNOSTICS.start();
 
-            cache::CACHE.update_status(self.api).await?;
+            cache::CACHE.status().update(self.api).await?;
 
             job_diagnostics::log_job_diagnostics!("HvPlate", "job_update_status_registers", run.finish());
 
@@ -309,51 +374,36 @@ pub mod task {
     /// `Broadcast` static for the HV plate task, so other tasks can await fresh cache data.
     pub mod signal {
         use super::*;
+        use crate::helpers::unwriteable_watch::UnwriteableWatch;
         use embassy_sync::watch::Watch;
 
         const HV_PLATE_FRESH_DATA_MAX_WAITERS: usize = 10;
         pub static HV_PLATE_FRESH_DATA_SIGNAL: Broadcast<ThreadModeRawMutex, HV_PLATE_FRESH_DATA_MAX_WAITERS> = Broadcast::new();
 
-        /// Helper info about chip to do coulomb counting properly.
         #[derive(Copy, Clone)]
-        pub struct AccCycle {
-            pub restarted_at: Option<Instant>,
+        pub struct AccWindowStatus {
+            /// The chip restarted this pass, so anything derived from its counters must re-baseline.
+            pub chip_restarted: bool,
             pub fresh: bool,
         }
-        const ACC_DATA_RECEIVERS: usize = 2;
-        pub static ACC_DATA_SIGNAL: Watch<ThreadModeRawMutex, AccCycle, ACC_DATA_RECEIVERS> = Watch::new();
-    }
+        /// Slots for tasks that `await` a pass. `shunt` is the only one.
+        const ACC_DATA_RECEIVERS: usize = 1;
+        static ACC_WINDOW_SIGNAL: Watch<ThreadModeRawMutex, AccWindowStatus, ACC_DATA_RECEIVERS> = Watch::new();
 
-    impl HvPlate {
-        /// Emits device health to `defmt_monitor`.
-        ///
-        /// Only the things that live on the `Api` and so are not reachable from the cache: the
-        /// command counter, PEC tallies, and which line is in use. The measured values are
-        /// emitted by `crate::debug::hv_plate_debug`
-        fn log_diagnostics(&self) {
-            let api = &self.api;
-            let device = api.device();
-            defmt_monitor::monitor!("HvPlate/IsoSpi/ServiceState", desc = "isoSPI recovery state: Normal, BreakDetected, Verifying, ServiceSuccess, ServiceFailed.", "{}", self.recovery_service.state());
-            defmt_monitor::monitor!("HvPlate/IsoSpi/ErrorsInWindow", desc = "PEC failures accumulated since the detector last re-baselined. A spike over 0 arms a 1500 ms window; over 16 when it closes declares a break.", "{=u32}", self.recovery_service.errors_in_window(api));
-            defmt_monitor::monitor!("HvPlate/Device/ActiveLine", desc = "Which isoSPI line is currently in use. The service switches this when a line's failure rate goes over threshold.", "{}", api.active_line());
-            defmt_monitor::monitor!("HvPlate/Device/LineAErrorCount", desc = "Transactions that have failed on isoSPI line A since boot.", "{=u32}", api.line_error_count(adbms2950::api::LineId::A));
-            defmt_monitor::monitor!("HvPlate/Device/LineBErrorCount", desc = "Transactions that have failed on isoSPI line B since boot.", "{=u32}", api.line_error_count(adbms2950::api::LineId::B));
-            defmt_monitor::monitor!("HvPlate/Device/PecSuccessCount", desc = "Reads whose data PEC verified, since boot.", "{=u32}", device.pec_success_count());
-            defmt_monitor::monitor!("HvPlate/Device/PecFailedCount", desc = "Reads whose data PEC did not verify, since boot.", "{=u32}", device.pec_failed_count());
-            #[cfg(not(feature = "hil"))]
-            {
-                defmt_monitor::monitor!("HvPlate/Device/ExpectedCommandCounter", desc = "Command counter we expect the chip to report next.", "{=u8}", device.expected_command_counter());
-                defmt_monitor::monitor!("HvPlate/Device/ReportedCommandCounter", desc = "Command counter the chip reported on the most recent read. 255 if it has never been read.", "{=u8}", device.reported_command_counter().unwrap_or(u8::MAX));
-            }
-            defmt_monitor::monitor!("HvPlate/Device/SuspectedReset", desc = "True if the chip reported counter 0 unexpectedly, meaning it rebooted and lost its configuration.", "{=bool}", device.suspected_reset());
+        /// Every pass of [`super::hv_plate_task`], once the snap has been attempted.
+        pub fn acc_window() -> &'static UnwriteableWatch<ThreadModeRawMutex, AccWindowStatus, ACC_DATA_RECEIVERS> {
+            UnwriteableWatch::of(&ACC_WINDOW_SIGNAL)
+        }
+
+        /// Called only by [`super::hv_plate_task`].
+        pub(super) fn publish(status: AccWindowStatus) {
+            ACC_WINDOW_SIGNAL.sender().send(status);
         }
     }
 
     #[embassy_executor::task]
     pub async fn hv_plate_task(r: crate::HvPlateResources) {
-        /// With ACCN = 32 and IXADC_CONVERSION_MS = 1, IVB1ACC is overwritten every 32 ms *nominally*,
-        /// but the internal oscillator runs up to 10% fast, so a window can close in 32/1.1 = 29.09 ms.
-        /// 25 ms leaves headroom for jitter on top.
+        /// Must beat the accumulator window (`ACCN` conversions of `IXADC_CONVERSION_MS`, at the oscillator's worst-case fast tolerance) with headroom for jitter.
         const PERIOD: Duration = Duration::from_millis(25);
         const DIAGNOSTIC_PERIOD: Duration = Duration::from_secs(1);
         const DIAGNOSTIC_TICKS: u32 = (DIAGNOSTIC_PERIOD.as_ticks() / PERIOD.as_ticks()) as u32;
@@ -371,32 +421,39 @@ pub mod task {
         loop {
             let tick_start = Instant::now();
 
-            // Run startup and break detection + recovery
-            let restarted_at = hv_plate.run_service().await.then(Instant::now);
+            let chip_restarted = match hv_plate.run_service().await {
+                ChipState::Steady => false,
+                ChipState::Restarted => true,
+                // Nothing downstream can trust a chip that is not configured, so skip the pass.
+                ChipState::Unconfigured => {
+                    signal::publish(signal::AccWindowStatus { chip_restarted: true, fresh: false });
+                    ticker.next().await;
+                    continue;
+                },
+            };
 
             let snap_ok = match hv_plate.job_update_snap_registers().await {
                 Ok(()) => true,
                 Err(err) => {
-                    defmt::error!("HvPlate: Inside `hv_plate_task()`: `job_update_snap_registers()` failed. Error: {}", err);
+                    defmt::error!("HvPlate: updating snap registers failed. Error: {}", err);
                     false
                 },
             };
-            // Hand the window to `soc_task`
-            signal::ACC_DATA_SIGNAL.sender().send(signal::AccCycle { restarted_at, fresh: snap_ok });
+            signal::publish(signal::AccWindowStatus { chip_restarted, fresh: snap_ok });
 
             let voltage_ok = match hv_plate.job_update_voltage_registers().await {
                 Ok(()) => true,
                 Err(err) => {
-                    defmt::error!("HvPlate: Inside `hv_plate_task()`: `job_update_voltage_registers()` failed. Error: {}", err);
+                    defmt::error!("HvPlate: updating voltage registers failed. Error: {}", err);
                     false
                 },
             };
 
-            if snap_ok & voltage_ok {
+            if snap_ok && voltage_ok {
                 signal::HV_PLATE_FRESH_DATA_SIGNAL.signal();
             }
 
-            let want_closed = precharge::relay_should_be_closed();
+            let want_closed = relay::requested() == relay::RelayRequest::Closed;
             let wanted = if want_closed { relay::RelayState::Closed } else { relay::RelayState::Open };
             let confirm = wanted != relay::state() || relay_confirm_deadline.past();
             if let Err(err) = hv_plate.set_hv_relay(want_closed).await {
@@ -422,25 +479,21 @@ pub mod task {
                 }
             }
 
-            '_diagnostic: {
-                if tick_count == 0 {
-                    if let Err(err) = hv_plate.job_update_aux_registers().await {
-                        defmt::error!("HvPlate: Inside `hv_plate_task()`: `job_update_aux_registers()` failed. Error: {}", err);
-                    }
+            // Read aux and status registers at diagnostic frequency
+            tick_count = (tick_count + 1) % DIAGNOSTIC_TICKS;
+            if tick_count == 1 {
+                if let Err(err) = hv_plate.job_update_aux_registers().await {
+                    defmt::error!("HvPlate: updating aux registers failed. Error: {}", err);
                 }
 
-                if tick_count == DIAGNOSTIC_TICKS / 2 {
-                    if let Err(err) = hv_plate.job_update_status_registers().await {
-                        defmt::error!("HvPlate: Inside `hv_plate_task()`: `job_update_status_registers()` failed. Error: {}", err);
-                    }
-
-                    hv_plate.log_diagnostics();
+                if let Err(err) = hv_plate.job_update_status_registers().await {
+                    defmt::error!("HvPlate: updating status registers failed. Error: {}", err);
                 }
+
+                hv_plate.log_diagnostics();
             }
 
             defmt_monitor::monitor!("HvPlate/TaskDiagnostics/last_duration", desc = "Duration of the most recent hv_plate task cycle, in ms.", "{=u64}", Instant::now().saturating_duration_since(tick_start).as_millis());
-
-            tick_count = (tick_count.wrapping_add(1)) % DIAGNOSTIC_TICKS;
             ticker.next().await;
         }
     }
