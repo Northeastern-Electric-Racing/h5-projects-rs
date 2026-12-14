@@ -10,7 +10,7 @@ ecu = "vcu"
 disable_reverse = []
 tsms_overide = []
 # Route defmt logs over USART1 (TX = PA9) instead of RTT, for running in Renode.
-renode = ["dep:critical-section"]
+renode = ["dep:defmt-uart", "dep:static_cell"]
 
 [dependencies]
 boot-control.workspace = true
@@ -18,11 +18,12 @@ cortex-m.workspace = true
 cortex-m-rt.workspace = true
 defmt.workspace = true
 defmt-rtt.workspace = true
-critical-section = { version = "1.2", optional = true }
+defmt-uart = { workspace = true, optional = true }
 embassy-embedded-hal.workspace = true
 embassy-executor.workspace = true
 embassy-stm32 = { workspace = true }
 embassy-sync.workspace = true
+static_cell = { workspace = true, optional = true }
 embassy-time.workspace = true
 embassy-futures.workspace = true
 heapless.workspace = true

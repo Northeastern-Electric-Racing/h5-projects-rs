@@ -29,7 +29,8 @@ log() { echo "[$BOARD] $*"; }
 [[ -f "$RESC" ]] || { log "ERROR: script not found: $RESC"; exit 1; }
 if [[ ! -f "$ELF" ]]; then
     log "ERROR: firmware not found: $ELF"
-    log "Build it on the host first, e.g.: cd $(dirname "$RESC")/../$BOARD && cargo build --release --features renode"
+    # ELF is <workspace>/target/<triple>/release/<board>
+    log "Build it on the host first, e.g.: cd $(dirname "$(dirname "$(dirname "$(dirname "$ELF")")")")/$BOARD && cargo build --release --features renode"
     exit 1
 fi
 

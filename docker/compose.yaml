@@ -55,6 +55,24 @@ services:
       DECODE_LOGS: ${DECODE_LOGS:-1}
       RENODE_LOG_LEVEL: ${RENODE_LOG_LEVEL:-3}
 
+  # Lightning lives in the RulesBoards repo (STM32H523), so that checkout is mounted too
+  # (RULES_ROOT, set by ./docker/sim; defaults to ../RulesBoards next to this repo).
+  lightning:
+    <<: *board
+    container_name: lightning
+    volumes:
+      - ${H5_ROOT:?run through ./docker/sim, or export H5_ROOT=<absolute repo path>}:${H5_ROOT}:ro
+      - ${RULES_ROOT:?run through ./docker/sim, or export RULES_ROOT=<absolute RulesBoards path>}:${RULES_ROOT}:ro
+    environment:
+      BOARD: lightning
+      RESC: ${H5_ROOT}/renode/lightning.resc
+      ELF: ${RULES_ROOT}/target/thumbv8m.main-none-eabihf/release/lightning
+      LOG_PORT: "3458"
+      MONITOR_PORT: "1236"
+      CAN_IF: ${CAN_IF-vcan0}
+      DECODE_LOGS: ${DECODE_LOGS:-1}
+      RENODE_LOG_LEVEL: ${RENODE_LOG_LEVEL:-3}
+
   # Next boards follow the same pattern, each with its own BOARD, RESC, ELF, LOG_PORT and MONITOR_PORT.
 
   # ---- Zenoh side (profile "zenoh"; ./docker/start enables it unless --no-zenoh) ----

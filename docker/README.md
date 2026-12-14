@@ -15,6 +15,19 @@ checkout. Rebuilding firmware or editing a model never needs an image rebuild; j
 Background instead: `./docker/sim up -d cerberus-3`, then `./docker/sim logs -f cerberus-3`, and `./docker/sim down`.
 After rebuilding firmware: `./docker/sim restart cerberus-3`.
 
+## Lightning (RulesBoards repo)
+
+Lightning's firmware is in `../RulesBoards` (STM32H523). `./docker/sim` mounts that checkout too
+(`RULES_ROOT`, default `../RulesBoards` next to this repo):
+
+```bash
+(cd ../RulesBoards/lightning && cargo build --release --features renode)   # defmt over USART2 instead of RTT
+./docker/sim up lightning                                                   # logs 3458, monitor 1236
+```
+
+LED changes are printed in the container log (`gpioA.redLed: LED state changed to True`). See
+`renode/README.md` for the CAN frames that drive it and the monitor commands.
+
 ## Talking to a running board
 
 | What | How |
@@ -43,7 +56,7 @@ sudo modprobe vcan && sudo ip link add dev vcan0 type vcan && sudo ip link set u
 
 - **Host networking.** Every board container uses `network_mode: host`. All boards bridged to the same `vcan0`
   share one CAN bus with each other and with host tools. Log and monitor ports are plain localhost ports, so each
-  board needs its own (cerberus-3: logs 3456, monitor 1234).
+  board needs its own (cerberus-3: logs 3456, monitor 1234; shepherd-3: 3457/1235; lightning: 3458/1236).
 - **Same path inside and outside.** The repo is mounted at its host path (`H5_ROOT`, set by `./docker/sim`)
   because the `.resc` scripts currently include files by absolute path. `entrypoint.sh` also adds `renode/` to
   Renode's search path, so once the scripts use relative includes (`include @STM32H5_FDCAN.cs`) this

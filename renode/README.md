@@ -65,6 +65,35 @@ GPIOs 1-based. Both ends of a chain accept the same commands.
 | HV plate | `sysbus.spi3.hvA PackCurrent 120` (A, + = discharge), `PackVoltage 480`, `TsVoltage 470`, `ShuntTemperature 35`, `DieTemperature 30` |
 | HV plate faults | `sysbus.spi3.hvA BreakLine "A"` / `RepairLine "A"`, `InjectReadPecErrors 20`, `InjectCommandPecErrors 1`, `PowerCycle`, `Dump` |
 
+## lightning (RulesBoards, STM32H523)
+
+```bash
+cd ~/NER/RulesBoards/lightning && cargo build --release --features renode   # defmt over USART2 (PA2)
+./docker/sim up lightning      # or: ./renode ~/NER/h5-projects-rs/renode/lightning.resc
+nc localhost 3458 | defmt-print -e ~/NER/RulesBoards/target/thumbv8m.main-none-eabihf/release/lightning   # without docker
+```
+
+`lightning.repl` reuses `stm32h563.repl` (same H5 memory map, IRQs and peripheral IP) with the
+H523's 512 KiB flash, and adds the status LEDs: `redLed` on PA4 and `greenLed` on PA3. The H563 RAM is
+a superset of the H523's. Ethernet and the cerberus SHT30/IMU stay modelled but Lightning never touches
+them. Every LED change is logged (`gpioA.redLed: LED state changed to True`).
+
+The LEDs stay off for the 5 s grace period after boot, and frames received in that window are ignored.
+Lightning stays off (Startup) until it has seen both IMD and BMS. Bits are packed MSB first.
+
+| What | Command |
+|---|---|
+| LED state | `sysbus.gpioA.redLed State`, `sysbus.gpioA.greenLed State` (monitor, port 1236) |
+| IMD OK / device error | `cansend vcan0 037#0000000000000000` / `cansend vcan0 037#0000000080000000` (`HV_pos_conn_fail`: `...40000000`) |
+| BMS OK / critically faulted | `cansend vcan0 0000001E#00` / `cansend vcan0 0000001E#80` (extended ID) |
+| Reset latching fault (VCU) | `cansend vcan0 510#80` (red only clears once the fault is gone) |
+| Pulse from Lightning | `candump vcan0,AAE:1FFFFFFF` (extended 0xAAE every 500 ms) |
+
+Expected: off -> green (IMD and BMS OK) -> red (any fault, latched) -> green after `510#80` with no fault.
+
+The `.resc` sets `sysbus.lpdma1 LegacyUnpacedStatus false`: Lightning's boot-time LPUART1 DMA write
+otherwise never completes, so `main` hangs before starting the watchdog (see `STM32H5_GPDMA.cs`).
+
 ## Files
 
 | File | What |
@@ -80,6 +109,7 @@ GPIOs 1-based. Both ends of a chain accept the same commands.
 | `ADBMS6830B.cs`, `ADBMS2950.cs` | isoSPI daisy chain of ADBMS6830B cell monitors; ADBMS2950B pack monitor (see file headers) |
 | `SHT3x.cs`, `LSM6DSV16X.cs` | Sensor models |
 | `LAN8670.cs` | 10BASE-T1S PHY: BCR/BSR/ID, MMD indirect access, PLCA registers, `LinkUp` |
+| `lightning.repl`, `lightning.resc` | Lightning (RulesBoards, STM32H523) board on top of `stm32h563.repl` |
 | `stm32h5_rcc.py`, `stm32h5_flash.py` | Minimal RCC and flash-controller models |
 
 ## Not modelled / limitations

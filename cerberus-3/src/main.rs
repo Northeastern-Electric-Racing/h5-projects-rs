@@ -31,8 +31,6 @@ mod peripherals;
 mod rtds;
 mod shutdown;
 mod statemachine;
-#[cfg(feature = "renode")]
-mod uart_logger;
 
 use crate::can::can_inbox_task;
 use crate::peripherals::{I2C2Resources, SPI2Resources};
@@ -96,12 +94,21 @@ async fn main(spawner: Spawner) -> ! {
 
     let p = embassy_stm32::init(config);
 
-    // Logs emitted before this point are dropped in the Renode build.
+    // Renode build: defmt goes out on USART1 (TX = PA9). Logs before this point are dropped.
     #[cfg(feature = "renode")]
-    uart_logger::init(uart_logger::UartLoggerResources {
-        usart: p.USART1,
-        tx: p.PA9,
-    });
+    {
+        use embassy_stm32::{
+            mode::Blocking,
+            usart::{Config, UartTx},
+        };
+        static LOG_UART: static_cell::StaticCell<UartTx<'static, Blocking>> =
+            static_cell::StaticCell::new();
+        let mut config = Config::default();
+        config.baudrate = 115_200;
+        if let Ok(tx) = UartTx::new_blocking(p.USART1, p.PA9, config) {
+            defmt_uart::init(LOG_UART.init(tx));
+        }
+    }
 
     // CAN
     let (can_tx_half, can_rx_half, outgoing_receiver, outgoing_sender, incoming_sender) =

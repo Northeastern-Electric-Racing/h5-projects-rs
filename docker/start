@@ -47,12 +47,17 @@ else
     "$sim" build >/dev/null
 fi
 
-# Firmware.
+# Firmware. Boards live in this repo, except lightning (RulesBoards repo, see compose.yaml).
+rules_root="${RULES_ROOT:-$(cd "$root/.." && pwd)/RulesBoards}"
 for b in "${boards[@]}"; do
-    elf="$root/target/thumbv8m.main-none-eabihf/release/$b"
+    case "$b" in
+        lightning) ws="$rules_root" ;;
+        *)         ws="$root" ;;
+    esac
+    elf="$ws/target/thumbv8m.main-none-eabihf/release/$b"
     if [[ $build_fw == 1 ]]; then
         echo "==> building $b"
-        (cd "$root/$b" && cargo build --release --features renode)
+        (cd "$ws/$b" && cargo build --release --features renode)
     elif [[ ! -f "$elf" ]]; then
         echo "error: $elf not found. Build it, or rerun with --build-fw." >&2
         exit 1
