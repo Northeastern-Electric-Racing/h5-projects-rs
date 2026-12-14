@@ -42,9 +42,9 @@ can-handler = { git = "https://github.com/Northeastern-Electric-Racing/firmware-
 cangen = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop" } 
 nereth = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop" }
 
-# defmt over a UART (used by the `renode` features). TEMPORARY local path: switch to the git
-# dependency (like the firmware-rs crates above) once defmt-uart is on firmware-rs develop.
-defmt-uart = { path = "../firmware-rs/platform/defmt-uart" }
+# defmt over a UART (used by the `renode` features). On the firmware-rs `renode` branch until
+# defmt-uart is merged into develop; then switch to branch = "develop" like the crates above.
+defmt-uart = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "renode" }
 
 lsm6dsv16x-ner = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs.git", branch = "develop"}
 

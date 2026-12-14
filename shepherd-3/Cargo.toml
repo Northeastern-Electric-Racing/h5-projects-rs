@@ -13,7 +13,7 @@ four-segments = []
 # crashed board with `probe-rs attach`. Bench debugging only, never on the car.
 halt-on-crash = []
 # Route defmt logs over USART1 (TX = PA9) instead of RTT, for running in Renode
-# (see renode/README.md).
+# (see renode/README.md in firmware-emulation).
 renode = ["dep:defmt-uart"]
 
 [dependencies]
