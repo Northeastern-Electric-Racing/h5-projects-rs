@@ -540,6 +540,7 @@ dependencies = [
 [[package]]
 name = "defmt-uart"
 version = "0.1.0"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=renode#f75fb6b26b679854b9fbeef8bf50a708e5d00692"
 dependencies = [
  "critical-section",
  "defmt 1.2.0",
