@@ -8,6 +8,7 @@ use embassy_executor::Spawner;
 use embassy_stm32::wdg::IndependentWatchdog;
 use embassy_stm32::{peripherals, Peri};
 use embassy_time::{Timer};
+#[cfg(not(feature = "renode"))]
 use defmt_rtt as _;
 
 pub mod segments;
@@ -146,6 +147,18 @@ async fn main(spawner: Spawner) {
     info!("Initializing project...");
 
     let p = embassy_stm32::init(clocks::rcc_config());
+
+    // Renode build: defmt goes out on USART1 (TX = PA9). Logs before this point are dropped.
+    #[cfg(feature = "renode")]
+    {
+        use embassy_stm32::{mode::Blocking, usart::{Config, UartTx}};
+        static LOG_UART: static_cell::StaticCell<UartTx<'static, Blocking>> = static_cell::StaticCell::new();
+        let mut config = Config::default();
+        config.baudrate = 115_200;
+        if let Ok(tx) = UartTx::new_blocking(p.USART1, p.PA9, config) {
+            defmt_uart::init(LOG_UART.init(tx));
+        }
+    }
 
     let last_crash = hardfault::report_last_reset();
     hardfault::set_watchdog_debug_freeze();

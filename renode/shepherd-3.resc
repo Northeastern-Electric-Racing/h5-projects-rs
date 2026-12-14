@@ -1,0 +1,18 @@
+:name: Shepherd 3 (STM32H563 BMS)
+:description: Runs shepherd-3 in Renode with emulated ADBMS6830B segments and ADBMS2950B HV plate, defmt logs on TCP port 3457.
+:
+: Build first:   cd ~/NER/h5-projects-rs/shepherd-3 && cargo build --release --features renode
+: Run:           ./renode ~/NER/h5-projects-rs/renode/shepherd-3.resc
+: View logs:     nc localhost 3457 | defmt-print -e ~/NER/h5-projects-rs/target/thumbv8m.main-none-eabihf/release/shepherd-3
+:
+: Output is buffered until the first client connects. Override before including:
+:   $bin=@other.elf; $logport=4000; $lineb="nolineb"; include @.../shepherd-3.resc
+: Board setup is in shepherd-3-board.resc (use that one to compose several boards).
+: Monitor commands for the emulated chips: see renode/README.md.
+
+$canhub?="canHub"
+emulation CreateCANHub $canhub
+
+include @/home/caiod/NER/h5-projects-rs/renode/shepherd-3-board.resc
+
+start

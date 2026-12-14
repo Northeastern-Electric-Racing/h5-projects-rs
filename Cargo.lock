@@ -317,6 +317,7 @@ dependencies = [
  "cangen",
  "cortex-m",
  "cortex-m-rt",
+ "critical-section",
  "defmt 1.2.0",
  "defmt-rtt",
  "embassy-embedded-hal",
@@ -533,6 +534,15 @@ checksum = "214e79c85b13a733762150567c988c580cbf1ecdc07805a0478fe8ca2c8380c7"
 dependencies = [
  "critical-section",
  "defmt 1.2.0",
+]
+
+[[package]]
+name = "defmt-uart"
+version = "0.1.0"
+dependencies = [
+ "critical-section",
+ "defmt 1.2.0",
+ "embedded-io 0.7.1",
 ]
 
 [[package]]
@@ -1936,6 +1946,7 @@ dependencies = [
  "defmt 1.2.0",
  "defmt-monitor",
  "defmt-rtt",
+ "defmt-uart",
  "embassy-embedded-hal",
  "embassy-executor",
  "embassy-futures",

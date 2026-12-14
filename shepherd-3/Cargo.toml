@@ -12,6 +12,9 @@ four-segments = []
 # Crashes (panics and HardFaults) hang instead of resetting, so a debugger can be attached to the
 # crashed board with `probe-rs attach`. Bench debugging only, never on the car.
 halt-on-crash = []
+# Route defmt logs over USART1 (TX = PA9) instead of RTT, for running in Renode
+# (see renode/README.md).
+renode = ["dep:defmt-uart"]
 
 [dependencies]
 boot-control.workspace = true
@@ -19,6 +22,7 @@ cortex-m.workspace = true
 cortex-m-rt.workspace = true
 defmt.workspace = true
 defmt-rtt.workspace = true
+defmt-uart = { workspace = true, optional = true }
 embassy-embedded-hal.workspace = true
 embassy-executor.workspace = true
 embassy-stm32 = { workspace = true }

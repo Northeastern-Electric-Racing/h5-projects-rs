@@ -1,0 +1,18 @@
+:name: Cerberus 3 (STM32H563) + host SocketCAN
+:description: Same as cerberus-3.resc, plus a bridge from the simulated CAN bus to a Linux vcan interface.
+:
+: One-time host setup (needs root):
+:     sudo modprobe vcan
+:     sudo ip link add dev vcan0 type vcan
+:     sudo ip link set up vcan0
+:
+: Then:  ./renode ~/NER/h5-projects-rs/renode/cerberus-3-socketcan.resc
+:        candump vcan0                       # see everything cerberus-3 sends
+:        cansend vcan0 000CAEF0#02           # e.g. Dashboard eFuse State = OFF (extended ID)
+: To use another interface: $canif="vcan1"; include @.../cerberus-3-socketcan.resc
+
+$canif?="vcan0"
+include @/home/caiod/NER/h5-projects-rs/renode/cerberus-3.resc
+
+machine CreateSocketCANBridge "socketcan" $canif
+connector Connect socketcan canHub

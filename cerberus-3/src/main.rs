@@ -10,7 +10,11 @@ use embassy_stm32::Config;
 use embassy_stm32::time::Hertz;
 use embassy_stm32::wdg::IndependentWatchdog;
 use embassy_time::Timer;
-use {defmt_rtt as _, panic_probe as _};
+use panic_probe as _;
+
+// defmt transport: RTT on hardware, USART1 when built for Renode.
+#[cfg(not(feature = "renode"))]
+use defmt_rtt as _;
 
 mod adc;
 mod bms;
@@ -27,6 +31,8 @@ mod peripherals;
 mod rtds;
 mod shutdown;
 mod statemachine;
+#[cfg(feature = "renode")]
+mod uart_logger;
 
 use crate::can::can_inbox_task;
 use crate::peripherals::{I2C2Resources, SPI2Resources};
@@ -89,6 +95,13 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     let p = embassy_stm32::init(config);
+
+    // Logs emitted before this point are dropped in the Renode build.
+    #[cfg(feature = "renode")]
+    uart_logger::init(uart_logger::UartLoggerResources {
+        usart: p.USART1,
+        tx: p.PA9,
+    });
 
     // CAN
     let (can_tx_half, can_rx_half, outgoing_receiver, outgoing_sender, incoming_sender) =

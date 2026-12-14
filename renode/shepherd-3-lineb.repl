@@ -1,0 +1,9 @@
+// shepherd-3 segment isoSPI line B: SPI2 (GPDMA1 ch2 = TX, ch3 = RX, already connected in
+// stm32h563.repl), CS PA3. The far end (chip N-1) of the same chain as segA.
+// Loaded by shepherd-3.resc after it removes the cerberus-3 IMU from spi2.
+
+segB: Sensors.ADBMS6830B @ spi2
+    peer: segA
+
+gpioA:
+    3 -> segB@0

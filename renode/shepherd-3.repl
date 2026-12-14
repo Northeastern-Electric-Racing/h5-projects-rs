@@ -1,0 +1,44 @@
+// shepherd-3 (BMS) board on the STM32H563.
+//
+// Chip-level peripherals come from stm32h563.repl; this file adds shepherd's devices.
+// The .resc must include ADBMS6830B.cs and ADBMS2950.cs (plus the chip models) first.
+//
+// Segment line B (SPI2, CS PA3) is not in this file: the shared platform still puts the
+// cerberus-3 IMU on spi2, and a Renode SPI controller holds one peripheral. shepherd-3.resc
+// swaps the IMU for the line B end of the chain (see shepherd-3-lineb.repl).
+
+using "stm32h563.repl"
+
+// --- Segments, isoSPI line A: SPI1 (GPDMA1 ch0 = TX, ch1 = RX), CS PG10 ------------------
+spi1:
+    DMATransmit -> lpdma1@0
+    DMAReceive -> lpdma1@1
+
+// 10 ADBMS6830B (5 segments x alpha/beta), chip 0 nearest line A.
+// With shepherd's `four-segments` feature, use chips: 8.
+segA: Sensors.ADBMS6830B @ spi1
+    chips: 10
+    cellsPerChip: 13
+
+gpioG:
+    10 -> segA@0
+
+// --- HV plate ADBMS2950B: line A on SPI3 (ch4/ch5, CS PA4), line B on SPI4 (ch6/ch7, CS PE4)
+spi3:
+    DMATransmit -> lpdma1@4
+    DMAReceive -> lpdma1@5
+
+hvA: Sensors.ADBMS2950 @ spi3
+
+gpioA:
+    4 -> hvA@0
+
+spi4:
+    DMATransmit -> lpdma1@6
+    DMAReceive -> lpdma1@7
+
+hvB: Sensors.ADBMS2950 @ spi4
+    peer: hvA
+
+gpioE:
+    4 -> hvB@0

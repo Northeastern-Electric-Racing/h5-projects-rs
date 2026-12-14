@@ -1,0 +1,105 @@
+# One container per board, all running the same Renode image.
+#
+# Use ./docker/sim (it sets H5_ROOT) rather than calling `docker compose` directly:
+#   ./docker/sim up cerberus-3          # start cerberus-3, decoded logs in the foreground
+#   ./docker/sim up -d cerberus-3       # same, in the background (then: ./docker/sim logs -f cerberus-3)
+#   ./docker/sim down
+#
+# Networking: every board uses the host network, so
+#   - all boards bridged to the same host vcan interface share one CAN bus (and candump/cansend on the host see it),
+#   - TAP interfaces created on the host can be attached (Ethernet / Zenoh),
+#   - log and monitor ports are plain localhost ports. Give each board its own.
+#
+# The repo is mounted at the same absolute path it has on the host, because the
+# renode/*.resc scripts currently include files by absolute path.
+
+x-board: &board
+  image: ner-renode:1.17.1-20261213
+  build:
+    context: .
+  # entrypoint.sh is mounted so edits take effect without rebuilding the image
+  entrypoint: ["bash", "${H5_ROOT}/docker/entrypoint.sh"]
+  network_mode: host
+  cap_add: [NET_ADMIN]          # SocketCAN / TAP bridges
+  devices: ["/dev/net/tun"]     # TAP bridge
+  volumes:
+    - ${H5_ROOT:?run through ./docker/sim, or export H5_ROOT=<absolute repo path>}:${H5_ROOT}:ro
+  init: true
+  restart: "no"
+
+services:
+  cerberus-3:
+    <<: *board
+    container_name: cerberus-3
+    environment:
+      BOARD: cerberus-3
+      RESC: ${H5_ROOT}/renode/cerberus-3.resc
+      ELF: ${H5_ROOT}/target/thumbv8m.main-none-eabihf/release/cerberus-3
+      LOG_PORT: "3456"
+      MONITOR_PORT: "1234"
+      CAN_IF: ${CAN_IF-vcan0}
+      TAP: ${CERBERUS_TAP-}
+      DECODE_LOGS: ${DECODE_LOGS:-1}
+      RENODE_LOG_LEVEL: ${RENODE_LOG_LEVEL:-3}
+
+  shepherd-3:
+    <<: *board
+    container_name: shepherd-3
+    environment:
+      BOARD: shepherd-3
+      RESC: ${H5_ROOT}/renode/shepherd-3.resc
+      ELF: ${H5_ROOT}/target/thumbv8m.main-none-eabihf/release/shepherd-3
+      LOG_PORT: "3457"
+      MONITOR_PORT: "1235"
+      CAN_IF: ${CAN_IF-vcan0}
+      DECODE_LOGS: ${DECODE_LOGS:-1}
+      RENODE_LOG_LEVEL: ${RENODE_LOG_LEVEL:-3}
+
+  # Next boards follow the same pattern, each with its own BOARD, RESC, ELF, LOG_PORT and MONITOR_PORT.
+
+  # ---- Zenoh side (profile "zenoh"; ./docker/start enables it unless --no-zenoh) ----
+
+  # Router for the emulated car: tcp/7447 for Calypso and tools, udp/7447 for board Ethernet, REST on :8000.
+  zenohd:
+    image: eclipse/zenoh:1.9.0
+    container_name: zenohd
+    profiles: [zenoh]
+    network_mode: host
+    command: ["--config", "/etc/zenoh/zenohd.json5"]
+    volumes:
+      - ./zenoh/zenohd.json5:/etc/zenoh/zenohd.json5:ro
+    restart: "no"
+
+  # Decodes the shared CAN bus (vcan0) with Odyssey-Definitions and publishes ServerData to zenohd.
+  calypso:
+    image: ner-calypso:local
+    build:
+      context: ${CALYPSO_DIR:-../../Calypso}
+      dockerfile: ${H5_ROOT}/docker/calypso.Dockerfile
+    container_name: calypso
+    profiles: [zenoh]
+    network_mode: host            # vcan0 lives in the host network namespace
+    depends_on: [zenohd]
+    command: ["--zenoh", "--socketcan-iface", "${CAN_IF:-vcan0}", "--zenoh-conf", "/etc/zenoh/client.json5"]
+    environment:
+      RUST_LOG: ${CALYPSO_LOG:-info}
+    volumes:
+      - ./zenoh/client.json5:/etc/zenoh/client.json5:ro
+    restart: "no"
+
+  # zenohui (TUI from the NER mqttui repo) on the local router. Run on demand:
+  #   ./docker/sim run --rm zenohui ['BMS/**']
+  zenohui:
+    image: ner-zenohui:local
+    build:
+      context: ${MQTTUI_DIR:-../../mqttui}
+      dockerfile: ${H5_ROOT}/docker/zenohui.Dockerfile
+    profiles: [tools]
+    network_mode: host
+    environment:
+      ZENOHUI_CONFIG: /etc/zenoh/client.json5
+    volumes:
+      - ./zenoh/client.json5:/etc/zenoh/client.json5:ro
+    stdin_open: true
+    tty: true
+    init: true
