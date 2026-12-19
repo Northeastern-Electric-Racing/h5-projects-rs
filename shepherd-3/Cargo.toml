@@ -11,7 +11,7 @@ hil = []
 four-segments = []
 # Crashes (panics and HardFaults) hang instead of resetting, so a debugger can be attached to the
 # crashed board with `probe-rs attach`. Bench debugging only, never on the car.
-halt-on-crash = []
+halt-on-crash = ["crash-handler/halt-on-crash"]
 
 [dependencies]
 boot-control.workspace = true
@@ -31,6 +31,7 @@ heapless.workspace = true
 assign-resources.workspace = true
 cangen.workspace = true
 can-handler = { workspace = true, features = ["defmt-monitor"] }
+crash-handler.workspace = true
 static_cell.workspace = true
 
 function_name = { version = "0.3.0" }

@@ -25,6 +25,20 @@ pub fn try_send(frame: Frame) -> Result<(), ()> {
     can_handler::try_send(OUTGOING.dyn_sender(), frame)
 }
 
+/// Packs a crash record into the Shepherd Crash Report message (0x69C in bms.json).
+/// Passed to `crash_handler::crash_report_task`.
+#[rustfmt::skip]
+pub fn crash_frame(crash: crash_handler::CrashInfo) -> Frame {
+    use cangen::ToCanFrame;
+
+    cangen::ShepherdCrashReport::new()
+        .with_kind(crash.kind())
+        .with_count(crash.count())
+        .with_line(crash.line())
+        .with_detail(crash.detail())
+        .to_can_frame()
+}
+
 /// Initializes the FDCAN peripheral and returns the split CanTx and CanRx structs.
 pub fn init(r: crate::CanResources) -> (CanTx<'static>, CanRx<'static>) {
     let configurator = CanConfigurator::new(r.can, r.can_rx, r.can_tx, interrupts::Irqs);
