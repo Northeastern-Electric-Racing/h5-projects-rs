@@ -4,7 +4,7 @@ name = "lightning"
 version = "0.1.0"
 
 [package.metadata.can-flash]
-ecu = "lightning"
+ecu = "lightning_gen_one"
 
 [dependencies]
 boot-control.workspace = true
