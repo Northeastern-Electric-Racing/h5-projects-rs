@@ -70,7 +70,7 @@ async fn main(_spawner: Spawner) -> ! {
     // Take the pins selected by BOOTLOADER_ECU.
     #[cfg(ecu = "bms")]
     let mut can = CanHandler::new(p.FDCAN2, p.PD9, p.PB13, ids);
-    #[cfg(ecu = "lightning")]
+    #[cfg(ecu = "lightning_gen_one")]
     let mut can = CanHandler::new(p.FDCAN2, p.PB12, p.PB13, ids);
     #[cfg(any(ecu = "vcu", ecu = "msb_front", ecu = "msb_back"))]
     let mut can = CanHandler::new(p.FDCAN2, p.PB5, p.PB6, ids);

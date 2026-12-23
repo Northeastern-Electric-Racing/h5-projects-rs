@@ -56,7 +56,7 @@ pub fn init(pins: CanPins) -> (CanTx<'static>, CanRx<'static>) {
             },
             StdFilter {
                 slot: can::filter::StandardFilterSlot::_2,
-                id1: cangen::LightningBootRequest::ID,
+                id1: cangen::LightningGenOneBootRequest::ID,
                 id2: None,
             },
         ])
@@ -91,7 +91,7 @@ pub async fn can_inbox_task(mut bootloader: boot_control::Bootloader<'static>) -
     loop {
         let frame = INCOMING.receive().await;
         let latest: Option<FaultframeState> = match Msg::decode(&frame) {
-            Some(Msg::LightningBootRequest(_)) => {
+            Some(Msg::LightningGenOneBootRequest(_)) => {
                 if boot_control::is_valid_request(frame.data()) {
                     // Begin cleanup before reset: add application-specific shutdown here.
 
