@@ -1965,6 +1965,7 @@ dependencies = [
  "libm",
  "static_cell",
  "strum",
+ "units",
  "uom",
  "variant_count",
 ]
@@ -2314,6 +2315,11 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "units"
+version = "0.1.0"
+source = "git+https://github.com/bjackson312006/units?branch=main#373915ab96c58ee0fe29f08c6c9be2288c9d85d5"
 
 [[package]]
 name = "uom"
