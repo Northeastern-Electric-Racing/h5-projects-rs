@@ -2319,7 +2319,10 @@ dependencies = [
 [[package]]
 name = "units"
 version = "0.1.0"
-source = "git+https://github.com/bjackson312006/units?branch=main#373915ab96c58ee0fe29f08c6c9be2288c9d85d5"
+source = "git+https://github.com/bjackson312006/units?branch=main#134c3166b9e2b4d7fc88f210338b8c03ff50359a"
+dependencies = [
+ "defmt 1.2.0",
+]
 
 [[package]]
 name = "uom"

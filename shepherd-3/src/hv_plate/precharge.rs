@@ -1,7 +1,7 @@
 use crate::helpers::moving_average::MovingAverage;
 use crate::helpers::debouncer::Debouncer;
-use crate::units::{Voltage, volt};
 use embassy_time::{Duration, Instant};
+use units::*;
 
 // Exported functions
 pub(in crate::hv_plate) use close::relay_should_be_closed;

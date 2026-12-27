@@ -533,30 +533,30 @@ pub mod task {
     use embassy_sync::blocking_mutex::{raw::ThreadModeRawMutex};
     use embassy_time::{Instant, Duration, Timer};
     use crate::helpers::deadline::Deadline;
-    use crate::units::Temperature;
     use crate::segments::{IndexByChip, OnboardThermIndex, ChipId, SegmentId};
     use crate::helpers::hysteresis::Hysteresis;
     use crate::pack::analyzer;
     use crate::segments;
     use crate::state_machine;
     use crate::charging::{self, AreWeActivelyBalancing};
+    use units::Celsius;
 
     pub mod balancing {
         use super::*;
 
-        const BALANCE_CHIP_DIE_DISABLE_TEMP: Temperature = Temperature::from_celsius(55.0_f32);
-        const BALANCE_CHIP_DIE_ENABLE_TEMP: Temperature = Temperature::from_celsius(50.0_f32);
-        const BALANCE_CHIP_ONBOARD_DISABLE_TEMP: Temperature = Temperature::from_celsius(55.0_f32);
-        const BALANCE_CHIP_ONBOARD_ENABLE_TEMP: Temperature = Temperature::from_celsius(50.0_f32);
-        const BALANCE_RESISTOR_DISABLE_TEMP: Temperature = Temperature::from_celsius(80.0_f32);
-        const BALANCE_RESISTOR_ENABLE_TEMP: Temperature = Temperature::from_celsius(60.0_f32);
+        const BALANCE_CHIP_DIE_DISABLE_TEMP: Celsius = Celsius::new(55.0_f32);
+        const BALANCE_CHIP_DIE_ENABLE_TEMP: Celsius = Celsius::new(50.0_f32);
+        const BALANCE_CHIP_ONBOARD_DISABLE_TEMP: Celsius = Celsius::new(55.0_f32);
+        const BALANCE_CHIP_ONBOARD_ENABLE_TEMP: Celsius = Celsius::new(50.0_f32);
+        const BALANCE_RESISTOR_DISABLE_TEMP: Celsius = Celsius::new(80.0_f32);
+        const BALANCE_RESISTOR_ENABLE_TEMP: Celsius = Celsius::new(60.0_f32);
 
         /// Persistent state for balancing.
         #[derive(Copy, Clone)]
         pub struct BalancingThermalState {
-            chip_die_too_hot: IndexByChip<Hysteresis<Temperature>>,
-            chip_onboard_therm_too_hot: IndexByChip<Hysteresis<Temperature>>,
-            balancing_resistor_too_hot: IndexByChip<Hysteresis<Temperature>>,
+            chip_die_too_hot: IndexByChip<Hysteresis<Celsius>>,
+            chip_onboard_therm_too_hot: IndexByChip<Hysteresis<Celsius>>,
+            balancing_resistor_too_hot: IndexByChip<Hysteresis<Celsius>>,
         }
         impl BalancingThermalState {
             pub const fn new() -> Self {
@@ -583,15 +583,15 @@ pub mod task {
 
                 let mut state_change = false;
 
-                let mut die_temp: IndexByChip<Temperature> = IndexByChip::from_value(Temperature::from_celsius(0.0));
-                let mut chip_temp: IndexByChip<Temperature> = IndexByChip::from_value(Temperature::from_celsius(0.0));
-                let mut resistor_temp: IndexByChip<Temperature> = IndexByChip::from_value(Temperature::from_celsius(0.0));
+                let mut die_temp= IndexByChip::from_value(Celsius::new(0.0));
+                let mut chip_temp = IndexByChip::from_value(Celsius::new(0.0));
+                let mut resistor_temp= IndexByChip::from_value(Celsius::new(0.0));
 
                 for segment in SegmentId::iter() {
                     let alpha = segment.alpha();
                     let beta = segment.beta();
-                    die_temp[alpha] = stata[alpha].itmp;
-                    die_temp[beta] = stata[beta].itmp;
+                    die_temp[alpha] = stata[alpha].itmp.into_celsius();
+                    die_temp[beta] = stata[beta].itmp.into_celsius();
 
                     let greater_chip_temp = temps[alpha][OnboardThermIndex::ThermChips].max(temps[beta][OnboardThermIndex::ThermChips]);
                     chip_temp[alpha] = greater_chip_temp;

@@ -563,6 +563,16 @@ impl<T> IndexByChip<T> {
     pub fn into_array(self) -> [T; ADBMS6830B_NUM_CHIPS] {
         self.data
     }
+
+    /// Applies `f` to each chip's data in the IndexByChip.
+    pub fn map<U>(self, f: impl FnMut(T) -> U) -> IndexByChip<U> {
+        IndexByChip { data: self.data.map(f) }
+    }
+
+    /// Like `map()`, but borrows instead of consuming `self`.
+    pub fn map_ref<U>(&self, f: impl FnMut(&T) -> U) -> IndexByChip<U> {
+        IndexByChip { data: self.data.each_ref().map(f) }
+    }
 }
 impl<T> From<[T; ADBMS6830B_NUM_CHIPS]> for IndexByChip<T> {
     fn from(arr: [T; ADBMS6830B_NUM_CHIPS]) -> Self {
@@ -623,7 +633,7 @@ impl<'borrow, T> IntoIterator for &'borrow mut IndexByChip<T> {
 pub mod gpios {
     use super::cells::{CellId, IndexByCell};
     use strum::{EnumCount, VariantArray, IntoEnumIterator};
-    use crate::units::{Resistance, Temperature, Voltage};
+    use units::{Resistance, Voltage, Ohms, Celsius, Microvolts};
 
     // u_Note: this mapping is based on TSECU-Shepherd. this should probably be checked as its possible i am not reading the code correctly
     // anyway, each ADBMS6830B chip has 10 gpios. at least for 25A, if my understanding is correct, the board is set up so each of these GPIOs is tied to a thermistor.
@@ -699,51 +709,6 @@ pub mod gpios {
         {
             Self::VARIANTS.chunks(2).map(|c| (c[0], c.get(1).copied()))
         }
-    }
-
-    /// Calculates the cell temperature of a 10,000 ohm NTP resistor (model 103).
-    ///
-    /// ### Parameters
-    /// - `res`: The resistance of the resistor.
-    ///
-    /// ### Returns
-    /// - The temperature.
-    ///
-    /// ### Notes
-    /// This function was taken from the TSECU-Shepherd C code (analyzer.c).
-    fn calc_temp(resistance: &Resistance) -> Temperature {
-        use uom::si::electrical_resistance::ohm;
-        use uom::si::thermodynamic_temperature::degree_celsius;
-
-        let ohms = resistance.get::<ohm>();
-
-        // achieved via math --  See BMS 25 Mapping and Calcs
-        let temp: f32 = ((298.15_f32 * 3462.28_f32) / (298.15_f32 * libm::logf(ohms / 10100_f32) + 3462.28_f32)) - 273.15_f32;
-
-        Temperature::new::<degree_celsius>(temp)
-    }
-
-    /// Calculate a cell temperature based on the thermistor reading.
-    ///
-    /// ### Parameters
-    /// - `voltage`: The thremistor reading.
-    ///
-    /// ### Returns
-    /// - The temperature.
-    ///
-    /// ### Notes
-    /// This function was taken from the TSECU-Shepherd C code (analyzer.c).
-    pub fn calc_cell_temp(voltage: &Voltage) -> Temperature {
-        use uom::si::electric_potential::volt;
-        use uom::si::electrical_resistance::ohm;
-
-        let voltage: f32 = voltage.get::<volt>();
-
-        let res: f32 = (10000_f32 * (3_f32 - voltage)) / voltage;
-
-        let res: Resistance = Resistance::new::<ohm>(res);
-
-        calc_temp(&res)
     }
 
     pub mod onboard_therms {
@@ -875,18 +840,37 @@ pub mod gpios {
     /// The layout of this struct and the temperature calculations are based on the comment near the top of this module.
     pub struct ThermistorTemperatures {
         /// Temperatures for each cell. Note that some of the temperatures will be the same between some of the cells because some of the cells share the same thermistor.
-        pub cell_temperatures: IndexByCell<Temperature>,
+        pub cell_temperatures: IndexByCell<Celsius>,
         /// On board temps.
-        pub on_board_temps: IndexByOnboardTherm<Temperature>,
+        pub on_board_temps: IndexByOnboardTherm<Celsius>,
     }
     impl ThermistorTemperatures {
         /// Gets the cell temperature for `cell`.
-        pub fn cell(&self, cell: CellId) -> &Temperature {
+        pub fn cell(&self, cell: CellId) -> &Celsius {
             self.cell_temperatures.cell(cell)
         }
-    }
-    impl From<IndexByGpio<Voltage>> for ThermistorTemperatures {
-        fn from(gpios: IndexByGpio<Voltage>) -> Self {
+
+        pub fn from_gpio_microvolts(gpios: IndexByGpio<Microvolts>) -> Self {
+            /// Calculate a cell temperature based on the thermistor reading.
+            /// This function was taken from the TSECU-Shepherd C code (analyzer.c).
+            pub fn calc_cell_temp(voltage: &impl Voltage) -> Celsius {
+                /// Calculates the cell temperature of a 10,000 ohm NTP resistor (model 103).
+                /// This function was taken from the TSECU-Shepherd C code (analyzer.c).
+                fn calc_temp(resistance: &impl Resistance) -> Celsius {
+                    let ohms = resistance.into_ohms().into_f32();
+
+                    // achieved via math --  See BMS 25 Mapping and Calcs
+                    let temp = ((298.15_f32 * 3462.28_f32) / (298.15_f32 * libm::logf(ohms / 10100_f32) + 3462.28_f32)) - 273.15_f32;
+
+                    Celsius::new(temp)
+                }
+
+                let voltage = voltage.into_volts().into_f32();
+                let res = (10000_f32 * (3_f32 - voltage)) / voltage;
+                let res: Ohms = Ohms::new(res);
+                calc_temp(&res)
+            }
+
             Self {
                 cell_temperatures: IndexByCell::from_fn(|cell| match cell {
                     CellId::Cell1 => calc_cell_temp(gpios.get(GpioId::Gpio1)),
@@ -917,14 +901,20 @@ pub mod gpios {
             }
         }
     }
-    impl IndexByGpio<Voltage> {
+    impl<V: Voltage> From<IndexByGpio<V>> for ThermistorTemperatures {
+        fn from(voltages: IndexByGpio<V>) -> Self {
+            Self::from_gpio_microvolts(voltages.map(|v| v.as_microvolts()))
+        }
+    }
+
+    impl<V: Voltage> IndexByGpio<V> {
         /// Converts GPIO voltages to temperatures.
         pub fn to_temps(&self) -> ThermistorTemperatures {
             ThermistorTemperatures::from(*self)
         }
 
         /// Helper that gets the temperature of a specific cell.
-        pub fn cell_temp(&self, cell: CellId) -> Temperature {
+        pub fn cell_temp(&self, cell: CellId) -> Celsius {
             *self.to_temps().cell_temperatures.get(cell)
         }
     }
@@ -979,6 +969,16 @@ pub mod gpios {
         /// Converts this back into its inner array.
         pub fn into_array(self) -> [T; ADBMS6830B_NUM_GPIOS_PER_CHIP] {
             self.data
+        }
+
+        /// Applies `f` to each GPIO's data in the IndexByGpio.
+        pub fn map<U>(self, f: impl FnMut(T) -> U) -> IndexByGpio<U> {
+            IndexByGpio { data: self.data.map(f) }
+        }
+
+        /// Like `map()`, but borrows instead of consuming `self`.
+        pub fn map_ref<U>(&self, f: impl FnMut(&T) -> U) -> IndexByGpio<U> {
+            IndexByGpio { data: self.data.each_ref().map(f) }
         }
     }
 
