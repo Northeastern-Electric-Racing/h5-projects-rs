@@ -47,8 +47,6 @@ static VOLTAGES: Watch<CriticalSectionRawMutex, Voltages, RECEIVERS> = Watch::ne
 type VoltageSender = Sender<'static, CriticalSectionRawMutex, Voltages, RECEIVERS>;
 type VoltageReceiver = Receiver<'static, CriticalSectionRawMutex, Voltages, RECEIVERS>;
 
-static EXECUTOR_HIGH: InterruptExecutor = InterruptExecutor::new();
-
 #[embassy_executor::main]
 async fn main(spawner: Spawner) -> ! {
     info!("Initializing project...");
