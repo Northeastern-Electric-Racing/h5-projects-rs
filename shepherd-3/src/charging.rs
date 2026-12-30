@@ -206,7 +206,7 @@ mod state {
                 IndexByCell::from_fn(|cell| {
                     let rank = cells
                         .iter()
-                        .filter(|&(other, v)| match v.as_volts().total_cmp(&cells[cell].as_volts()) {
+                        .filter(|&(other, v)| match v.total_cmp(&cells[cell]) {
                             Ordering::Greater => true,
                             Ordering::Equal => other.as_u8() < cell.as_u8(),
                             Ordering::Less => false,
