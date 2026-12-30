@@ -7,11 +7,11 @@ use units::*;
 pub(in crate::hv_plate) use close::relay_should_be_closed;
 pub use task::precharge_task;
 
-const MINIMUM_PACK_VOLTAGE: Voltage = Voltage::from_volts(200.0);
-const BATT_VOLT_BUFFER: Voltage = Voltage::from_volts(10.0);
+const MINIMUM_PACK_VOLTAGE: Volts = Volts::new(200.0);
+const BATT_VOLT_BUFFER: Volts = Volts::new(10.0);
 
 /// Whether `batt` is plausible enough to compare TS against.
-fn pack_present(batt: Voltage) -> bool {
+fn pack_present(batt: Volts) -> bool {
     batt >= MINIMUM_PACK_VOLTAGE - BATT_VOLT_BUFFER
 }
 
@@ -23,8 +23,8 @@ struct BusReading {
     /// Separate from the reading as a whole on purpose: `batt` is available as soon as the
     /// analyzer has published, so an unknown TS must not take it down too. It used to, and the
     /// averages below were never fed, which read out as a pack sitting at 0 V forever.
-    ts: Option<Voltage>,
-    batt: Voltage,
+    ts: Option<Volts>,
+    batt: Volts,
 }
 
 impl BusReading {
