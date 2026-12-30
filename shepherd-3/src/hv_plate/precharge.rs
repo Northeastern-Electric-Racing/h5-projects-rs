@@ -66,8 +66,8 @@ mod close {
 
     pub struct Precharge {
         requested_state: RelayRequest,
-        ts: MovingAverage<NUM_SAMPLES>,
-        batt: MovingAverage<NUM_SAMPLES>,
+        ts: MovingAverage<Volts, NUM_SAMPLES>,
+        batt: MovingAverage<Volts, NUM_SAMPLES>,
         to_closed: Debouncer,
         to_open: Debouncer,
     }
@@ -94,9 +94,9 @@ mod close {
             // Unpack and evaluate ts and batt voltage readings
             let state_from_ts_batt_volts = match bus_reading {
                 Some(BusReading { ts: Some(ts), batt }) => {
-                    self.ts.push(ts.get::<volt>());
-                    self.batt.push(batt.get::<volt>());
-                    Self::evaluate(Voltage::from_volts(self.ts.get()), Voltage::from_volts(self.batt.get()))
+                    self.ts.add(ts);
+                    self.batt.add(batt);
+                    Self::evaluate(self.ts.get(),self.batt.get())
                 },
 
                 // The pack is measurable but the bus is not, so it cannot be shown to be charged.
@@ -133,7 +133,7 @@ mod close {
             self.requested_state
         }
 
-        fn evaluate(ts: Voltage, batt: Voltage) -> RelayRequest {
+        fn evaluate(ts: Volts, batt: Volts) -> RelayRequest {
             let ts_up = ts >= batt * TRIGGER_RATIO;
             if pack_present(batt) && ts_up { RelayRequest::Closed } else { RelayRequest::Open }
         }

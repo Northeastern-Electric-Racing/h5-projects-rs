@@ -6,6 +6,7 @@ pub mod moving_average;
 pub mod snapshot_cell;
 pub mod startup_cell;
 pub mod hysteresis;
+pub mod ringbuffer;
 
 /// Helpers that aren't cool enough for their own module.
 mod misc {
