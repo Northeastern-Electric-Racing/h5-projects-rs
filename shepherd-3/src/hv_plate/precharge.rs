@@ -94,16 +94,16 @@ mod close {
             // Unpack and evaluate ts and batt voltage readings
             let state_from_ts_batt_volts = match bus_reading {
                 Some(BusReading { ts: Some(ts), batt }) => {
-                    self.ts.add(ts);
-                    self.batt.add(batt);
-                    Self::evaluate(self.ts.get(),self.batt.get())
+                    let ts_avg = self.ts.add(ts);
+                    let batt_avg = self.batt.add(batt);
+                    Self::evaluate(ts_avg, batt_avg)
                 },
 
                 // The pack is measurable but the bus is not, so it cannot be shown to be charged.
                 // Still average the pack voltage: it is the reference the ratio is taken against,
                 // and the diagnostics below are the only way to see which input is missing.
                 Some(BusReading { ts: None, batt }) => {
-                    self.batt.push(batt.get::<volt>());
+                    self.batt.add(batt);
                     RelayRequest::Open
                 },
 
@@ -155,13 +155,13 @@ mod close {
         }
 
         /// Averaged TS voltage, in volts, or `None` if no TS reading has ever arrived.
-        pub const fn ts_average(&self) -> Option<f32> {
-            if self.ts.seeded() { Some(self.ts.get()) } else { None }
+        pub const fn ts_average(&self) -> Option<Volts> {
+            self.ts.get()
         }
 
         /// Averaged pack voltage, in volts, or `None` if the analyzer has never published.
-        pub const fn batt_average(&self) -> Option<f32> {
-            if self.batt.seeded() { Some(self.batt.get()) } else { None }
+        pub const fn batt_average(&self) -> Option<Volts> {
+            self.batt.get()
         }
     }
 }
@@ -277,12 +277,12 @@ mod task {
 
                 let (ts, batt) = (precharge.ts_average(), precharge.batt_average());
                 let ratio = match (ts, batt) {
-                    (Some(ts), Some(batt)) if batt > 0.0 => ts / batt,
+                    (Some(ts), Some(batt)) if batt > 0.0.volts() => ts / batt,
                     _ => f32::NAN,
                 };
                 defmt_monitor::monitor!("HvPlate/Precharge/State", desc = "Precharge supervisor state", "{}", requested_state);
-                defmt_monitor::monitor!("HvPlate/Precharge/TsVolts", desc = "Averaged TS voltage, in volts. NaN means no source has ever reported one, which is not the same as a bus at 0 V.", "{=f32}", ts.unwrap_or(f32::NAN));
-                defmt_monitor::monitor!("HvPlate/Precharge/BattVolts", desc = "Averaged pack voltage, in volts, summed from the segment cell readings. NaN until the analyzer has published.", "{=f32}", batt.unwrap_or(f32::NAN));
+                defmt_monitor::monitor!("HvPlate/Precharge/TsVolts", desc = "Averaged TS voltage, in volts. NaN means no source has ever reported one, which is not the same as a bus at 0 V.", "{=f32}", match ts { Some(ts) => ts.into_f32(), None => f32::NAN });
+                defmt_monitor::monitor!("HvPlate/Precharge/BattVolts", desc = "Averaged pack voltage, in volts, summed from the segment cell readings. NaN until the analyzer has published.", "{=f32}", match batt { Some(batt) => batt.into_f32(), None => f32::NAN });
                 defmt_monitor::monitor!("HvPlate/Precharge/Ratio", desc = "Averaged TS voltage as a fraction of averaged pack voltage. NaN when either is unknown.", "{=f32}", ratio);
                 defmt_monitor::monitor!("HvPlate/Precharge/Weld", desc = "Welded-contact verdict. Unknown means the test could not run, not that the contacts are fine.", "{}", detected_weld_state);
                 defmt_monitor::monitor!("HvPlate/Precharge/RelayState", desc = "What the 2950 last acknowledged about GPO4, which is not necessarily what the contacts are doing.", "{}", acknowledged_state);

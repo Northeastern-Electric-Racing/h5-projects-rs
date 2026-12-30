@@ -1946,6 +1946,7 @@ dependencies = [
  "boot-control",
  "can-handler",
  "cangen",
+ "const_panic",
  "cortex-m",
  "cortex-m-rt",
  "crash-handler",

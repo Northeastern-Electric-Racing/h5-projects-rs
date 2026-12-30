@@ -236,6 +236,7 @@ pub mod accumulated {
     use super::{RegisterCache, RegisterCacheData, StartupCell, AccumulatedCurrentAndBatteryVoltage, UpdateError, RegisterCacheReadHandle};
     use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
+    use super::*;
 
     /// The accumulator registers, as raw sums.
     ///
@@ -245,9 +246,9 @@ pub mod accumulated {
     #[derive(Copy, Clone)]
     pub struct NiceData {
         /// Summed shunt voltage, in microvolts.
-        pub current_sum_microvolts: i32,
+        pub current_sum_microvolts: Microvolts,
         /// Summed BATT-tap voltage, in microvolts.
-        pub batt_sum_microvolts: i32,
+        pub batt_sum_microvolts: Microvolts,
     }
 
     /// Container for "nice" data.
@@ -320,8 +321,8 @@ pub mod accumulated {
         /// Converts register readings into NiceData.
         fn nice(ivb1acc: RegisterCacheData<AccumulatedCurrentAndBatteryVoltage>) -> Nice {
             let data = NiceData {
-                current_sum_microvolts: ivb1acc.data().i1acc().as_microvolts(),
-                batt_sum_microvolts: ivb1acc.data().vb1acc().as_microvolts(),
+                current_sum_microvolts: Microvolts::new(ivb1acc.data().i1acc().as_microvolts() as f32),
+                batt_sum_microvolts: Microvolts::new(ivb1acc.data().vb1acc().as_microvolts() as f32),
             };
 
             Nice { data, oldest_read: ivb1acc.last_successful_read() }

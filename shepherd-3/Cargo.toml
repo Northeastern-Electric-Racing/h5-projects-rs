@@ -46,6 +46,7 @@ adbms2950 = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs
 defmt-monitor = { git = "https://github.com/bjackson312006/defmt-monitor.git", branch = "main" }
 libm = { version = "0.2.16" }
 units = { git = "https://github.com/Northeastern-Electric-Racing/firmware-rs", branch = "develop", features = ["defmt"] }
+const_panic = "0.2.17"
 
 [lints]
 workspace = true
