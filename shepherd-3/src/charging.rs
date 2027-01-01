@@ -23,12 +23,12 @@ pub mod connected {
 }
 
 use embassy_time::{Duration, Instant};
-use crate::units::{Voltage, Current};
 use crate::helpers::deadline::Deadline;
 use crate::pack::analyzer;
 use crate::helpers::snapshot_cell::{SnapshotCell, LazySnapshotCell};
 use crate::segments::IndexByChip;
 use crate::segments::IndexByCell;
+use units::*;
 
 mod state {
     use super::*;
@@ -36,14 +36,14 @@ mod state {
     // How long a `LongChargeUp` session should last before expiring.
     const LONG_CHARGE_DURATION: Duration = Duration::from_secs(15 * 60);
     /// How much current we should request from the charger while in `LongChargeUp`.
-    const LONG_CHARGE_CURRENT: Current = Current::from_amps(10.0); // u_TODO reduce this when not HIL
+    const LONG_CHARGE_CURRENT: Amps = Amps::new(10.0); // u_TODO reduce this when not HIL
     #[derive(Copy, Clone, defmt::Format)]
     pub struct LongChargeUp {
         /// RUNTIME FIELD. When this `LongChargeUp` session should expire (based on LONG_CHARGE_DURATION).
         deadline: Deadline,
 
         /// CONSTANT FIELD. How much current we should request from the charger while in `LongChargeUp`.
-        current: Current,
+        current: Amps,
     }
     impl LongChargeUp {
         fn new() -> Self {
@@ -57,19 +57,19 @@ mod state {
     /// How long the `ShortCharge` should run before checking if it should step down voltage again.
     const SHORT_CHARGE_CHECK_DURATION: Duration = Duration::from_secs(5);
     /// The starting current for `ShortChargeUp`.
-    const SHORT_CHARGE_START_CURRENT: Current = LONG_CHARGE_CURRENT;
+    const SHORT_CHARGE_START_CURRENT: Amps = LONG_CHARGE_CURRENT;
     /// The rate at which we step down the current.
-    const SHORT_CHARGE_CURRENT_STEP: Current = Current::from_amps(1.0);
+    const SHORT_CHARGE_CURRENT_STEP: Amps = Amps::new(1.0);
     #[derive(Copy, Clone, defmt::Format)]
     pub struct ShortChargeUp {
         /// RUNTIME FIELD. When this `ShortChargeUp` should check to step down the voltage next.
         deadline: Deadline,
         /// RUNTIME FIELD. How much current we should request from the charger while in `ShortChargeUp`.
         /// This varies at runtime. It steps down depending on how filled the cells are.
-        current: Current,
+        current: Amps,
 
         /// CONSTANT FIELD. The step at which we step down `current`.
-        current_step: Current,
+        current_step: Amps,
     }
     impl ShortChargeUp {
         fn new() -> Self {
@@ -79,7 +79,7 @@ mod state {
                 current_step: SHORT_CHARGE_CURRENT_STEP,
             }
         }
-        fn with_current(current: Current) -> Self {
+        fn with_current(current: Amps) -> Self {
             Self {
                 deadline: Deadline::expire_at_beginning_of_time(),
                 current,
@@ -100,7 +100,7 @@ mod state {
         /// The most-recently-active charge stage was LongChargeUp.
         LongChargeUp,
         /// The most-recently-active charge stage was ShortChargeUp. This carries the `Current` being used by the ShortChargeUp from when it was active.
-        ShortChargeUp(Current),
+        ShortChargeUp(Amps),
     }
     impl ChargeRestoreCache {
         /// Updates this `ChargeRestoreCache` from `stage`. If `stage` is `LongChargeUp` or `ShortChargeUp`, this will update based on that. Otherwise, this will not update.
@@ -127,7 +127,7 @@ mod state {
     /// Cooldown after balancing for BALANCING_ACTIVE_DURATION.
     const BALANCING_COOLDOWN_DURATION: Duration = Duration::from_secs(120);
     /// Current to request from the charger while in the "active" stage.
-    const BALANCING_ACTIVE_CURRENT: Current = Current::from_amps(0.5);
+    const BALANCING_ACTIVE_CURRENT: Amps = Amps::new(0.5);
 
     #[derive(Copy, Clone, defmt::Format)]
 
@@ -167,7 +167,7 @@ mod state {
         /// Balancing is not allowed to draw current right now. We are just going balancing.
         NoCurrent,
         /// While balancing, we will also draw a bit of current from the charger.
-        Current(Current),
+        Current(Amps),
     }
 
     #[derive(Copy, Clone, defmt::Format)]
@@ -251,7 +251,7 @@ mod state {
             self.kind = BalancingKind::Current(BALANCING_ACTIVE_CURRENT)
         }
         /// Returns how much current we should draw for this `Balance`. This will return `None` if this `Balance` is `NoCurrent`.
-        pub(super) fn current_draw(&self) -> Option<Current> {
+        pub(super) fn current_draw(&self) -> Option<Amps> {
             match self.kind {
                 BalancingKind::Current(curr) => Some(curr),
                 BalancingKind::NoCurrent => None,
@@ -338,7 +338,7 @@ mod state {
         }
 
         /// Based on the current stage, returns the current we should be requesting from the charger right now. If `None`, we shouldn't be requesting any current.
-        fn current_we_should_request(&self) -> Option<Current> {
+        fn current_we_should_request(&self) -> Option<Amps> {
             match self {
                 ChargeStage::LongChargeUp(h) => Some(h.current),
                 ChargeStage::ShortChargeUp(h) => Some(h.current),
@@ -354,14 +354,14 @@ mod state {
     }
 
     /// If any cell meets or exceeds this voltage, we consider it a fault.
-    const MAX_CHARGE_VOLT_FLT: Voltage = Voltage::from_volts(4.25);
+    const MAX_CHARGE_VOLT_FLT: Volts = Volts::new(4.25);
 
     /// Charge statemachine inputs.
     #[derive(Copy, Clone, defmt::Format)]
     struct Inputs {
-        max_ocv: Voltage,
-        max_voltage: Voltage,
-        delta_ocv: Voltage,
+        max_ocv: Volts,
+        max_voltage: Volts,
+        delta_ocv: Volts,
         charge_restore_cache: ChargeRestoreCache,
     }
     impl Inputs {
@@ -427,13 +427,13 @@ mod state {
     }
 
     /// Cell voltage that ends a charge phase.
-    pub const MAX_CHARGE_VOLT: Voltage = Voltage::from_volts(4.16);
+    pub const MAX_CHARGE_VOLT: Volts = Volts::new(4.16);
     /// `delta_ocv` at which balancing should start.
-    const BALANCE_START_DELTA_V: Voltage = Voltage::from_volts(0.020);
+    const BALANCE_START_DELTA_V: Volts = Volts::new(0.020);
     /// `delta_ocv` at which balancing should stop.
-    const BALANCE_STOP_DELTA_V: Voltage = Voltage::from_volts(0.015);
+    const BALANCE_STOP_DELTA_V: Volts = Volts::new(0.015);
     /// Minimum OCV voltage needed to balance.
-    const BAL_MIN_V: Voltage = Voltage::from_volts(4.05);
+    const BAL_MIN_V: Volts = Volts::new(4.05);
 
     impl ChargeStage {
         #[rustfmt::skip]
@@ -491,7 +491,7 @@ mod state {
         cache: ChargeRestoreCache,
 
         /// Current that we should be requesting from the charger right now. If this is `None`, we shouldn't be requesting any current from the charger.
-        current: Option<Current>,
+        current: Option<Amps>,
     }
     impl Default for Charger {
         fn default() -> Self {
@@ -508,7 +508,7 @@ mod state {
             self.stage
         }
 
-        pub const fn current(&self) -> Option<Current> {
+        pub const fn current(&self) -> Option<Amps> {
             self.current
         }
 
@@ -702,7 +702,7 @@ pub async fn charger_task() -> ! {
 
     loop {
         /// Voltage to request from the charger.
-        const VOLTAGE_TO_REQUEST: Voltage = state::MAX_CHARGE_VOLT.scale(NUM_CELLS_TOTAL as f32);
+        const VOLTAGE_TO_REQUEST: Volts = state::MAX_CHARGE_VOLT.mul(NUM_CELLS_TOTAL as f32);
 
         CHARGER_CONNECTED.partial_set(|h| *h = h.tick());
 
@@ -716,8 +716,8 @@ pub async fn charger_task() -> ! {
                 let message = match new_current {
                     Some(c) => {
                         BmsChargeMessageSend {
-                            charge_volts: VOLTAGE_TO_REQUEST.as_volts(),
-                            charge_current: c.as_amps(),
+                            charge_volts: const { VOLTAGE_TO_REQUEST.into_f32() },
+                            charge_current: c.into_f32(),
 
                             // 0 = enable charging
                             charging_state: 0,

@@ -3,7 +3,6 @@ use units::{Amps, Volts};
 use adbms2950::chip::registers::config_a::types::AccumulatorDepth;
 use adbms2950::chip::registers::measurement::accumulation_count;
 use embassy_time::{Duration, Instant};
-use uom::si::electric_current::ampere;
 use units::*;
 
 const I1CNTPHA_MODULUS: u32 = 1 << 13;
@@ -132,7 +131,7 @@ impl Estimator {
         self.n = 0;
         self.i1cnt_old = 0;
         self.measurement_base = None;
-        self.conversion_startup_deadline = Some(now + const { Duration::from_micros(CONVERSION_STARTUP_MASK.into_f32() as u64) });
+        self.conversion_startup_deadline = Some(now + const { CONVERSION_STARTUP_MASK.into_duration() });
     }
 
     /// Folds one accumulator window into the count.
@@ -274,7 +273,7 @@ impl Estimator {
     }
 
     fn t_conv(&self) -> Option<Duration> {
-        self.last_sample.map(|sample| Duration::from_micros((sample.conversion_nanos * (ACCN as f32)).into_microseconds().into_f32() as u64))
+        self.last_sample.map(|sample| (sample.conversion_nanos * (ACCN as f32)).into_duration())
     }
 
     const fn last_sample(&self) -> Option<Sample> {
@@ -385,10 +384,10 @@ mod task {
                 if let Some(sample) = estimator.last_sample() {
                     defmt_monitor::monitor!("HvPlate/Soc/AverageCurrent", desc = "Mean shunt current over the most recent accumulator window, in amps. Cross-check against the instantaneous reading from IVB1.", "{=f32}", sample.average_current.into_f32());
                     defmt_monitor::monitor!("HvPlate/Soc/StateOfCharge", desc = "State of charge 0..1. NaN until an open-circuit voltage has seeded the count -- the estimate does not exist yet, rather than being zero.", "{=f32}", estimator.state_of_charge().unwrap_or(f32::NAN));
-                    defmt_monitor::monitor!("HvPlate/Soc/SampleCharge", desc = "Charge moved in the most recent accumulator window, in microcoulombs.", "{=i64}", sample.charge_microcoulombs.into_f32() as i64);
+                    defmt_monitor::monitor!("HvPlate/Soc/SampleCharge", desc = "Charge moved in the most recent accumulator window, in microcoulombs.", "{=f32}", sample.charge_microcoulombs.into_f32());
                     defmt_monitor::monitor!("HvPlate/Soc/WindowsElapsed", desc = "Accumulator windows covered by the most recent sample. 1 is clean.", "{=u16}", sample.windows_elapsed);
                     defmt_monitor::monitor!("HvPlate/Soc/TConvUs", desc = "Measured t_CONV, the accumulator window, in us. 0 until the first window lands. Nominally 32000; drift from that is the internal oscillator, specified at +/-10%.", "{=u64}", estimator.t_conv().map_or(0, |window| window.as_micros()));
-                    defmt_monitor::monitor!("HvPlate/Soc/CC", desc = "The datasheet's CC: net charge moved since boot, in microcoulombs. Positive is discharge. Never reset -- not by a chip restart, not by a reseed.", "{=i64}", estimator.cc_microcoulombs().into_f32() as i64);
+                    defmt_monitor::monitor!("HvPlate/Soc/CC", desc = "The datasheet's CC: net charge moved since boot, in microcoulombs. Positive is discharge. Never reset -- not by a chip restart, not by a reseed.", "{=f32}", estimator.cc_microcoulombs().into_f32());
                     defmt_monitor::monitor!("HvPlate/Soc/Drift", desc = "Gap the last accepted OCV found against the coulomb count, in state of charge. Positive means the OCV read higher.", "{=f32}", estimator.soc_drift());
                 }
             }

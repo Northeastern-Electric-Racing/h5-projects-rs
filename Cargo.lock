@@ -226,7 +226,7 @@ dependencies = [
 [[package]]
 name = "boot-control"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "can-bootloader-config",
  "cortex-m",
@@ -250,7 +250,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 [[package]]
 name = "can-bootloader-config"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "serde_json",
 ]
@@ -258,7 +258,7 @@ dependencies = [
 [[package]]
 name = "can-bootloader-core"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "crc",
  "defmt 1.2.0",
@@ -271,7 +271,7 @@ dependencies = [
 [[package]]
 name = "can-handler"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "defmt 1.2.0",
  "defmt-monitor",
@@ -287,7 +287,7 @@ dependencies = [
 [[package]]
 name = "cangen"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "bitfield-struct 0.13.0",
  "cangen-macro",
@@ -298,7 +298,7 @@ dependencies = [
 [[package]]
 name = "cangen-macro"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "definition-rs",
  "heck",
@@ -428,7 +428,7 @@ dependencies = [
 [[package]]
 name = "crash-handler"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "can-handler",
  "cortex-m",
@@ -474,7 +474,7 @@ dependencies = [
 [[package]]
 name = "definition-rs"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1313,7 +1313,7 @@ dependencies = [
 [[package]]
 name = "lsm6dsv16x-ner"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "defmt 1.2.0",
  "embassy-time",
@@ -1493,7 +1493,7 @@ checksum = "8d5439c4ad607c3c23abf66de8c8bf57ba8adcd1f129e699851a6e43935d339d"
 [[package]]
 name = "nereth"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "defmt 1.2.0",
  "embassy-executor",
@@ -2320,9 +2320,10 @@ dependencies = [
 [[package]]
 name = "units"
 version = "0.1.0"
-source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#4746e774f3b1e2c30a317c58a3920e630097cbcd"
+source = "git+https://github.com/Northeastern-Electric-Racing/firmware-rs.git?branch=develop#f1df8b6618a286807a65cb1286419f42a22c915e"
 dependencies = [
  "defmt 1.2.0",
+ "embassy-time",
 ]
 
 [[package]]
