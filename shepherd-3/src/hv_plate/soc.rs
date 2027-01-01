@@ -1,9 +1,9 @@
 use crate::hv_plate;
-use crate::units::{Current, Voltage};
+use units::{Amps, Volts};
 use adbms2950::chip::registers::config_a::types::AccumulatorDepth;
 use adbms2950::chip::registers::measurement::accumulation_count;
 use embassy_time::{Duration, Instant};
-use uom::si::electric_current::ampere;
+use units::*;
 
 const I1CNTPHA_MODULUS: u32 = 1 << 13;
 const PHASE_PER_CONVERSION: u32 = 4;
@@ -13,26 +13,27 @@ const NANOS_PER_MICRO: u32 = 1_000;
 pub(super) const ACCUMULATOR_DEPTH: AccumulatorDepth = AccumulatorDepth::Samples32;
 const ACCN: u16 = accumulation_count(ACCUMULATOR_DEPTH as u8);
 
-const NOMINAL_CONVERSION_NANOS: u32 = adbms2950::line::conversion_times::IXADC_CONVERSION_MS as u32 * 1_000_000;
-const CONVERSION_STARTUP_MASK: Duration = Duration::from_micros(adbms2950::line::conversion_times::IXADC_INIT_MAX_MS as u64 * 1_000 + NOMINAL_CONVERSION_NANOS as u64 * ACCN as u64 / 1_000);
+const IXADC_INIT_MAX_MS: Milliseconds = Milliseconds::new(adbms2950::line::conversion_times::IXADC_INIT_MAX_MS as f32);
+const IXADC_CONVERSION_MS: Milliseconds = Milliseconds::new(adbms2950::line::conversion_times::IXADC_CONVERSION_MS as f32);
+
+const NOMINAL_CONVERSION_NANOS: Nanoseconds = IXADC_CONVERSION_MS.into_nanoseconds(); //Nanoseconds::new(adbms2950::line::conversion_times::IXADC_CONVERSION_MS as f32 * 1_000_000.0); 1_000_000
+const CONVERSION_STARTUP_MASK: Microseconds = IXADC_INIT_MAX_MS.into_microseconds().add(NOMINAL_CONVERSION_NANOS.mul(ACCN as f32).into_microseconds());
 /// How long to watch `I1CNTPHA` before trusting a new `t_CONV`.
 const MEASUREMENT_WINDOW: Duration = Duration::from_millis(500);
 
-const CAPACITY_MICROCOULOMBS: i64 = 5 * 3600 * 1_000_000;
-const CURRENT_HYSTERESIS_MICROAMPS: i64 = 10_000;
+const CAPACITY_MICROCOULOMBS: Microcoulombs = Microcoulombs::new(5.0 * 3600.0 * 1_000_000.0);
+const CURRENT_HYSTERESIS_MICROAMPS: Microamps = Microamps::new(10_000.0);
 
-const SUM_MICROVOLTS_PER_AMP: i64 = hv_plate::board::SHUNT_MICROOHMS * ACCN as i64;
-const NOISE_FLOOR_MICROVOLTS: i32 = (CURRENT_HYSTERESIS_MICROAMPS * SUM_MICROVOLTS_PER_AMP / 1_000_000) as i32;
+type MicrovoltsPerAmp = Microohms;
+const SUM_MICROVOLTS_PER_AMP: MicrovoltsPerAmp = hv_plate::board::SHUNT_MICROOHMS.mul(ACCN as f32);
+const NOISE_FLOOR_MICROVOLTS: Microvolts = CURRENT_HYSTERESIS_MICROAMPS.mul(SUM_MICROVOLTS_PER_AMP).into_microvolts();
 
-fn soc_from_ocv(ocv: Voltage) -> Option<f32> {
-    use uom::si::electric_potential::volt;
-
-    let v = ocv.get::<volt>();
-    if !(2.5..=4.2).contains(&v) {
+fn soc_from_ocv(ocv: Volts) -> Option<f32> {
+    if !(2.5.volts()..=4.2.volts()).contains(&ocv) {
         return None;
     }
 
-    let soc = ((((-0.0179218 * v + 0.0830236) * v + 0.905277) * v - 7.43367) * v + 18.7306) * v - 16.0039;
+    let soc = { ((((-0.0179218 * ocv + 0.0830236) * ocv + 0.905277) * ocv - 7.43367) * ocv + 18.7306) * ocv - 16.0039 }.into_f32();
     Some(soc.clamp(0.0, 1.0))
 }
 
@@ -41,7 +42,7 @@ fn soc_from_ocv(ocv: Voltage) -> Option<f32> {
 struct AccWindow {
     i1cnt: u16,
     i1cntpha: u16,
-    sum_microvolts: i32,
+    sum_microvolts: Microvolts,
     read_at: Instant,
 }
 
@@ -59,25 +60,25 @@ impl AccWindow {
 #[derive(Copy, Clone)]
 struct Sample {
     /// Mean current across the window. Positive is discharge.
-    average_current: Current,
-    charge_microcoulombs: i64,
+    average_current: Amps,
+    charge_microcoulombs: Microcoulombs,
     /// How many windows were overwritten unread, anything > 1 is bad.
     windows_elapsed: u16,
     /// The conversion time this window's charge was integrated at (`t_CONV` / `ACCN`)
-    conversion_nanos: u32,
+    conversion_nanos: Nanoseconds,
 }
 
 /// Tuple of `soc` measurement which was measured at `microcoulombs` counted.
 #[derive(Copy, Clone)]
 struct SocReference {
     soc: f32,
-    microcoulombs: i64,
+    microcoulombs: Microcoulombs,
 }
 
 impl SocReference {
-    fn calculate_soc(&self, current_net_microcoulombs: i64) -> f32 {
+    fn calculate_soc(&self, current_net_microcoulombs: Microcoulombs) -> f32 {
         let moved = current_net_microcoulombs - self.microcoulombs;
-        (self.soc - moved as f32 / CAPACITY_MICROCOULOMBS as f32).clamp(0.0, 1.0)
+        (self.soc - moved / CAPACITY_MICROCOULOMBS).clamp(0.0, 1.0)
     }
 }
 
@@ -93,7 +94,7 @@ struct Estimator {
     /// Measured i1cnt + time at the start of the open measurement window.
     measurement_base: Option<(u16, Instant)>,
     last_sample: Option<Sample>,
-    cc_microcoulombs: i64,
+    cc_microcoulombs: Microcoulombs,
     reference: Option<SocReference>,
     state_of_charge: Option<f32>,
     drift: f32,
@@ -111,7 +112,7 @@ impl Estimator {
             n: 0,
             i1cnt_old: 0,
             measurement_base: None,
-            cc_microcoulombs: 0,
+            cc_microcoulombs: 0.0.microcoulombs(),
             reference: None,
             state_of_charge: None,
             drift: 0.0,
@@ -130,7 +131,7 @@ impl Estimator {
         self.n = 0;
         self.i1cnt_old = 0;
         self.measurement_base = None;
-        self.conversion_startup_deadline = Some(now + CONVERSION_STARTUP_MASK);
+        self.conversion_startup_deadline = Some(now + const { CONVERSION_STARTUP_MASK.into_duration() });
     }
 
     /// Folds one accumulator window into the count.
@@ -166,13 +167,13 @@ impl Estimator {
         let windows_elapsed = (missed + 1) as u16;
 
         let conversion_nanos = self.get_conversion_time(i1cntpha, read_at).unwrap_or(NOMINAL_CONVERSION_NANOS);
-        let window_nanos = u32::from(windows_elapsed) * conversion_nanos;
-        let charge_microcoulombs = if sum_microvolts.abs() >= NOISE_FLOOR_MICROVOLTS { i64::from(sum_microvolts) / (hv_plate::board::SHUNT_MICROOHMS * 1_000) * i64::from(window_nanos) } else { 0 };
+        let window_nanos = conversion_nanos * (windows_elapsed as f32);
+        let charge_microcoulombs = if sum_microvolts.abs() >= NOISE_FLOOR_MICROVOLTS { sum_microvolts / hv_plate::board::SHUNT_MICROOHMS * window_nanos.into_microseconds() } else { 0.0.microcoulombs() };
         self.cc_microcoulombs += charge_microcoulombs;
 
         // The window's reading, which is both the reported pack current and the diagnostics.
         self.last_sample = Some(Sample {
-            average_current: Current::new::<ampere>(sum_microvolts as f32 / SUM_MICROVOLTS_PER_AMP as f32),
+            average_current: sum_microvolts / SUM_MICROVOLTS_PER_AMP,
             charge_microcoulombs,
             windows_elapsed,
             conversion_nanos,
@@ -182,7 +183,7 @@ impl Estimator {
     }
 
     /// Latches a [`Reference`] at the current total, returning whether it was accepted.
-    fn seed(&mut self, min_cell_ocv: Voltage, settled_at: Instant) {
+    fn seed(&mut self, min_cell_ocv: Volts, settled_at: Instant) {
         // Only reseed on new rest data
         if self.seeded_from == Some(settled_at) {
             return;
@@ -204,7 +205,7 @@ impl Estimator {
     }
 
     /// `t_CONV` measured against the host clock: `t / dI1CNTPHA * 4`, divided by [`ACCN`].
-    fn get_conversion_time(&mut self, i1cntpha: u16, read_at: Instant) -> Option<u32> {
+    fn get_conversion_time(&mut self, i1cntpha: u16, read_at: Instant) -> Option<Nanoseconds> {
         let Some((base_pha, base_at)) = self.measurement_base else {
             self.measurement_base = Some((i1cntpha, read_at));
             return None;
@@ -230,11 +231,13 @@ impl Estimator {
             return None;
         }
 
+        const NOMINAL_CONVERSION_NANOS_U32: u32 = const { NOMINAL_CONVERSION_NANOS.into_f32() as u32 };
+
         // A quarter either way against an oscillator specified at a tenth: past this the reading
         // caught a lapped counter, not drift.
         let nanos = elapsed_micros * NANOS_PER_MICRO * PHASE_PER_CONVERSION / ticks;
-        const TOLERANCE: u32 = NOMINAL_CONVERSION_NANOS / 4;
-        if nanos.abs_diff(NOMINAL_CONVERSION_NANOS) > TOLERANCE {
+        const TOLERANCE: u32 = NOMINAL_CONVERSION_NANOS_U32 / 4;
+        if nanos.abs_diff(NOMINAL_CONVERSION_NANOS_U32) > TOLERANCE {
             if measured {
                 self.desyncs = self.desyncs.saturating_add(1);
                 defmt::warn!("HvPlate: soc: measured a conversion time of {} ns, too far from nominal to believe.", nanos);
@@ -242,7 +245,7 @@ impl Estimator {
             return None;
         }
 
-        Some(nanos)
+        Some(Nanoseconds::new(nanos as f32))
     }
 
     /// Re-derives [`Self::state_of_charge`]. Call wherever the reference or the total moves.
@@ -251,7 +254,7 @@ impl Estimator {
     }
 
     /// Net charge since boot. Positive is discharge. Never reset, by a restart or a reseed.
-    const fn cc_microcoulombs(&self) -> i64 {
+    const fn cc_microcoulombs(&self) -> Microcoulombs {
         self.cc_microcoulombs
     }
 
@@ -265,12 +268,12 @@ impl Estimator {
         self.state_of_charge
     }
 
-    fn pack_current(&self) -> Option<Current> {
+    fn pack_current(&self) -> Option<Amps> {
         self.last_sample.map(|sample| sample.average_current)
     }
 
     fn t_conv(&self) -> Option<Duration> {
-        self.last_sample.map(|sample| Duration::from_micros(u64::from(sample.conversion_nanos * u32::from(ACCN) / NANOS_PER_MICRO)))
+        self.last_sample.map(|sample| (sample.conversion_nanos * (ACCN as f32)).into_duration())
     }
 
     const fn last_sample(&self) -> Option<Sample> {
@@ -290,14 +293,14 @@ impl Estimator {
 /// What the SoC estimator publishes.
 pub(super) mod api {
     use crate::helpers::snapshot_cell::SnapshotCell;
-    use crate::units::{Current, Ratio};
+    use units::Amps;
 
     #[derive(Copy, Clone)]
     pub(crate) struct SocData {
         /// Pack current as the 2950's accumulator measured it. Positive is discharge.
-        pub shunt_current: Option<Current>,
+        pub shunt_current: Option<Amps>,
         /// State of charge, 0..1. `None` until an open-circuit voltage has seeded the count.
-        pub state_of_charge: Option<Ratio>,
+        pub state_of_charge: Option<f32>,
         /// Positive means the coulomb count was reading higher than the OCV.
         pub drift: f32,
     }
@@ -369,7 +372,7 @@ mod task {
 
             super::api::store(super::api::SocData {
                 shunt_current: estimator.pack_current(),
-                state_of_charge: estimator.state_of_charge().and_then(crate::units::Ratio::from_ratio),
+                state_of_charge: estimator.state_of_charge(),
                 drift: estimator.soc_drift(),
             });
 
@@ -379,12 +382,12 @@ mod task {
                 defmt_monitor::monitor!("HvPlate/Soc/Desyncs", desc = "Observations rejected because I1CNT could have lapped (a gap over ~2 s).", "{=u32}", estimator.desyncs());
 
                 if let Some(sample) = estimator.last_sample() {
-                    defmt_monitor::monitor!("HvPlate/Soc/AverageCurrent", desc = "Mean shunt current over the most recent accumulator window, in amps. Cross-check against the instantaneous reading from IVB1.", "{=f32}", sample.average_current.get::<uom::si::electric_current::ampere>());
+                    defmt_monitor::monitor!("HvPlate/Soc/AverageCurrent", desc = "Mean shunt current over the most recent accumulator window, in amps. Cross-check against the instantaneous reading from IVB1.", "{=f32}", sample.average_current.into_f32());
                     defmt_monitor::monitor!("HvPlate/Soc/StateOfCharge", desc = "State of charge 0..1. NaN until an open-circuit voltage has seeded the count -- the estimate does not exist yet, rather than being zero.", "{=f32}", estimator.state_of_charge().unwrap_or(f32::NAN));
-                    defmt_monitor::monitor!("HvPlate/Soc/SampleCharge", desc = "Charge moved in the most recent accumulator window, in microcoulombs.", "{=i64}", sample.charge_microcoulombs);
+                    defmt_monitor::monitor!("HvPlate/Soc/SampleCharge", desc = "Charge moved in the most recent accumulator window, in microcoulombs.", "{=f32}", sample.charge_microcoulombs.into_f32());
                     defmt_monitor::monitor!("HvPlate/Soc/WindowsElapsed", desc = "Accumulator windows covered by the most recent sample. 1 is clean.", "{=u16}", sample.windows_elapsed);
                     defmt_monitor::monitor!("HvPlate/Soc/TConvUs", desc = "Measured t_CONV, the accumulator window, in us. 0 until the first window lands. Nominally 32000; drift from that is the internal oscillator, specified at +/-10%.", "{=u64}", estimator.t_conv().map_or(0, |window| window.as_micros()));
-                    defmt_monitor::monitor!("HvPlate/Soc/CC", desc = "The datasheet's CC: net charge moved since boot, in microcoulombs. Positive is discharge. Never reset -- not by a chip restart, not by a reseed.", "{=i64}", estimator.cc_microcoulombs());
+                    defmt_monitor::monitor!("HvPlate/Soc/CC", desc = "The datasheet's CC: net charge moved since boot, in microcoulombs. Positive is discharge. Never reset -- not by a chip restart, not by a reseed.", "{=f32}", estimator.cc_microcoulombs().into_f32());
                     defmt_monitor::monitor!("HvPlate/Soc/Drift", desc = "Gap the last accepted OCV found against the coulomb count, in state of charge. Positive means the OCV read higher.", "{=f32}", estimator.soc_drift());
                 }
             }

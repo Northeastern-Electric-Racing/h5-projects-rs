@@ -1,17 +1,17 @@
 use crate::helpers::moving_average::MovingAverage;
 use crate::helpers::debouncer::Debouncer;
-use crate::units::{Voltage, volt};
 use embassy_time::{Duration, Instant};
+use units::*;
 
 // Exported functions
 pub(in crate::hv_plate) use close::relay_should_be_closed;
 pub use task::precharge_task;
 
-const MINIMUM_PACK_VOLTAGE: Voltage = Voltage::from_volts(200.0);
-const BATT_VOLT_BUFFER: Voltage = Voltage::from_volts(10.0);
+const MINIMUM_PACK_VOLTAGE: Volts = Volts::new(200.0);
+const BATT_VOLT_BUFFER: Volts = Volts::new(10.0);
 
 /// Whether `batt` is plausible enough to compare TS against.
-fn pack_present(batt: Voltage) -> bool {
+fn pack_present(batt: Volts) -> bool {
     batt >= MINIMUM_PACK_VOLTAGE - BATT_VOLT_BUFFER
 }
 
@@ -23,8 +23,8 @@ struct BusReading {
     /// Separate from the reading as a whole on purpose: `batt` is available as soon as the
     /// analyzer has published, so an unknown TS must not take it down too. It used to, and the
     /// averages below were never fed, which read out as a pack sitting at 0 V forever.
-    ts: Option<Voltage>,
-    batt: Voltage,
+    ts: Option<Volts>,
+    batt: Volts,
 }
 
 impl BusReading {
@@ -66,8 +66,8 @@ mod close {
 
     pub struct Precharge {
         requested_state: RelayRequest,
-        ts: MovingAverage<NUM_SAMPLES>,
-        batt: MovingAverage<NUM_SAMPLES>,
+        ts: MovingAverage<Volts, NUM_SAMPLES>,
+        batt: MovingAverage<Volts, NUM_SAMPLES>,
         to_closed: Debouncer,
         to_open: Debouncer,
     }
@@ -94,16 +94,16 @@ mod close {
             // Unpack and evaluate ts and batt voltage readings
             let state_from_ts_batt_volts = match bus_reading {
                 Some(BusReading { ts: Some(ts), batt }) => {
-                    self.ts.push(ts.get::<volt>());
-                    self.batt.push(batt.get::<volt>());
-                    Self::evaluate(Voltage::from_volts(self.ts.get()), Voltage::from_volts(self.batt.get()))
+                    let ts_avg = self.ts.add(ts);
+                    let batt_avg = self.batt.add(batt);
+                    Self::evaluate(ts_avg, batt_avg)
                 },
 
                 // The pack is measurable but the bus is not, so it cannot be shown to be charged.
                 // Still average the pack voltage: it is the reference the ratio is taken against,
                 // and the diagnostics below are the only way to see which input is missing.
                 Some(BusReading { ts: None, batt }) => {
-                    self.batt.push(batt.get::<volt>());
+                    self.batt.add(batt);
                     RelayRequest::Open
                 },
 
@@ -133,7 +133,7 @@ mod close {
             self.requested_state
         }
 
-        fn evaluate(ts: Voltage, batt: Voltage) -> RelayRequest {
+        fn evaluate(ts: Volts, batt: Volts) -> RelayRequest {
             let ts_up = ts >= batt * TRIGGER_RATIO;
             if pack_present(batt) && ts_up { RelayRequest::Closed } else { RelayRequest::Open }
         }
@@ -155,13 +155,13 @@ mod close {
         }
 
         /// Averaged TS voltage, in volts, or `None` if no TS reading has ever arrived.
-        pub const fn ts_average(&self) -> Option<f32> {
-            if self.ts.seeded() { Some(self.ts.get()) } else { None }
+        pub const fn ts_average(&self) -> Option<Volts> {
+            self.ts.get()
         }
 
         /// Averaged pack voltage, in volts, or `None` if the analyzer has never published.
-        pub const fn batt_average(&self) -> Option<f32> {
-            if self.batt.seeded() { Some(self.batt.get()) } else { None }
+        pub const fn batt_average(&self) -> Option<Volts> {
+            self.batt.get()
         }
     }
 }
@@ -277,12 +277,28 @@ mod task {
 
                 let (ts, batt) = (precharge.ts_average(), precharge.batt_average());
                 let ratio = match (ts, batt) {
-                    (Some(ts), Some(batt)) if batt > 0.0 => ts / batt,
+                    (Some(ts), Some(batt)) if batt > 0.0.volts() => ts / batt,
                     _ => f32::NAN,
                 };
                 defmt_monitor::monitor!("HvPlate/Precharge/State", desc = "Precharge supervisor state", "{}", requested_state);
-                defmt_monitor::monitor!("HvPlate/Precharge/TsVolts", desc = "Averaged TS voltage, in volts. NaN means no source has ever reported one, which is not the same as a bus at 0 V.", "{=f32}", ts.unwrap_or(f32::NAN));
-                defmt_monitor::monitor!("HvPlate/Precharge/BattVolts", desc = "Averaged pack voltage, in volts, summed from the segment cell readings. NaN until the analyzer has published.", "{=f32}", batt.unwrap_or(f32::NAN));
+                defmt_monitor::monitor!(
+                    "HvPlate/Precharge/TsVolts",
+                    desc = "Averaged TS voltage, in volts. NaN means no source has ever reported one, which is not the same as a bus at 0 V.",
+                    "{=f32}",
+                    match ts {
+                        Some(ts) => ts.into_f32(),
+                        None => f32::NAN,
+                    }
+                );
+                defmt_monitor::monitor!(
+                    "HvPlate/Precharge/BattVolts",
+                    desc = "Averaged pack voltage, in volts, summed from the segment cell readings. NaN until the analyzer has published.",
+                    "{=f32}",
+                    match batt {
+                        Some(batt) => batt.into_f32(),
+                        None => f32::NAN,
+                    }
+                );
                 defmt_monitor::monitor!("HvPlate/Precharge/Ratio", desc = "Averaged TS voltage as a fraction of averaged pack voltage. NaN when either is unknown.", "{=f32}", ratio);
                 defmt_monitor::monitor!("HvPlate/Precharge/Weld", desc = "Welded-contact verdict. Unknown means the test could not run, not that the contacts are fine.", "{}", detected_weld_state);
                 defmt_monitor::monitor!("HvPlate/Precharge/RelayState", desc = "What the 2950 last acknowledged about GPO4, which is not necessarily what the contacts are doing.", "{}", acknowledged_state);

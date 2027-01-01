@@ -1,16 +1,12 @@
+use units::*;
 use crate::{
     helpers::deadline::Deadline,
     segments::{CellId, ChipId, IndexByChip, IndexByCell, IndexBySegment, IndexByOnboardTherm, ThermistorTemperatures, NUM_CELLS_PER_SEGMENT, NUM_CELLS_TOTAL},
-    units::{Temperature, Voltage, Current, Ratio, Resistance, percent, ratio, degree_celsius, volt, ohm},
 };
 
 // Only the 25A balancing patch names these, and that is compiled out under `hil`.
 #[cfg(not(feature = "hil"))]
-use crate::{
-    segments::ChipKind,
-    state_machine::BmsState,
-    units::{Length, ResistancePerLength},
-};
+use crate::{segments::ChipKind, state_machine::BmsState};
 
 pub mod analyzer {
     use super::*;
@@ -37,8 +33,8 @@ pub mod analyzer {
     /// What other nodes report about the pack over CAN.
     struct ReportedOverCan {
         /// Positive is discharge.
-        pack_current: Cell<Option<Current>>,
-        ts_voltage: Cell<Option<Voltage>>,
+        pack_current: Cell<Option<Amps>>,
+        ts_voltage: Cell<Option<Volts>>,
     }
 
     impl ReportedOverCan {
@@ -50,13 +46,13 @@ pub mod analyzer {
     static REPORTED_DATA: ThreadModeMutex<ReportedOverCan> = ThreadModeMutex::new(ReportedOverCan::new());
 
     /// Records pack current from a CAN frame. Called by the CAN RX processor.
-    pub fn store_can_pack_current(current: Current) {
-        REPORTED_DATA.lock(|reported| reported.pack_current.set(Some(current)));
+    pub fn store_can_pack_current(current: impl Current) {
+        REPORTED_DATA.lock(|reported| reported.pack_current.set(Some(current.into())));
     }
 
     /// Records TS voltage from a CAN frame. Called by the CAN RX processor.
-    pub fn store_can_ts_voltage(voltage: Voltage) {
-        REPORTED_DATA.lock(|reported| reported.ts_voltage.set(Some(voltage)));
+    pub fn store_can_ts_voltage(voltage: impl Voltage) {
+        REPORTED_DATA.lock(|reported| reported.ts_voltage.set(Some(voltage.into())));
     }
 
     /// Gets a handle to the most recently published analyzer data.
@@ -74,15 +70,15 @@ pub mod analyzer {
     /// Number of consecutive invalid samples before a thermistor is marked invalid.
     const THERM_FAULT_COUNT_THRESHOLD: u8 = 2;
     /// Max allowed change from the last trusted sample in degrees C
-    const TEMP_MAX_DELTA_C: f32 = 5.0;
+    const TEMP_MAX_DELTA_C: Celsius = Celsius::new(5.0);
     // from bms_config.h in the C code
-    const MIN_TEMP: Temperature = Temperature::from_celsius(-40.0);
-    const MAX_CELL_TEMP: Temperature = Temperature::from_celsius(60.0);
+    const MIN_TEMP: Celsius = Celsius::new(-40.0);
+    const MAX_CELL_TEMP: Celsius = Celsius::new(60.0);
 
     #[derive(Copy, Clone)]
     pub enum ThermState {
         Startup { faults: u8 },
-        Trusted { last_temp: Temperature, faults: u8 },
+        Trusted { last_temp: Celsius, faults: u8 },
         Invalid,
     }
     impl ThermState {
@@ -91,7 +87,7 @@ pub mod analyzer {
         }
 
         /// Update `ThermState` with `temp`. Returns `true` if `temp` was accepted.
-        fn update(&mut self, temp: Temperature) -> bool {
+        fn update(&mut self, temp: Celsius) -> bool {
             let in_range = (temp >= MIN_TEMP) && (temp <= MAX_CELL_TEMP);
             match self {
                 Self::Startup { faults } => {
@@ -108,7 +104,7 @@ pub mod analyzer {
                 },
 
                 Self::Trusted { last_temp, faults } => {
-                    let delta = temp.get::<degree_celsius>() - last_temp.get::<degree_celsius>();
+                    let delta = temp - *last_temp;
                     if in_range && delta <= TEMP_MAX_DELTA_C && delta >= -TEMP_MAX_DELTA_C {
                         *last_temp = temp;
                         *faults = 0;
@@ -184,38 +180,38 @@ pub mod analyzer {
     #[derive(Copy, Clone)]
     #[allow(dead_code)]
     pub struct Analyzer {
-        pub corrected_cell_voltages: IndexByChip<IndexByCell<Voltage>>,
+        pub corrected_cell_voltages: IndexByChip<IndexByCell<Volts>>,
 
-        pub cell_resistance: IndexByChip<IndexByCell<Resistance>>,
-        pub open_cell_voltage: IndexByChip<IndexByCell<Voltage>>,
+        pub cell_resistance: IndexByChip<IndexByCell<Ohms>>,
+        pub open_cell_voltage: IndexByChip<IndexByCell<Volts>>,
         pub ow_fault: IndexByChip<IndexByCell<bool>>,
 
         // Max, min, and avg thermistor readings.
-        pub max_temp: CriticalCellValue<Temperature>,
-        pub min_temp: CriticalCellValue<Temperature>,
-        pub avg_temp: Temperature,
+        pub max_temp: CriticalCellValue<Celsius>,
+        pub min_temp: CriticalCellValue<Celsius>,
+        pub avg_temp: Celsius,
 
         // On board temps
-        pub on_board_temps: IndexByChip<IndexByOnboardTherm<Temperature>>,
+        pub on_board_temps: IndexByChip<IndexByOnboardTherm<Celsius>>,
 
         // Max, min, and avg voltage of the cells
-        pub max_voltage: CriticalCellValue<Voltage>,
-        pub min_voltage: CriticalCellValue<Voltage>,
-        pub avg_voltage: Voltage,
-        pub delta_voltage: Voltage,
+        pub max_voltage: CriticalCellValue<Volts>,
+        pub min_voltage: CriticalCellValue<Volts>,
+        pub avg_voltage: Volts,
+        pub delta_voltage: Volts,
 
         // Max, min, and avg Open Cell Voltage (OCV) readings.
-        pub max_ocv: CriticalCellValue<Voltage>,
-        pub min_ocv: CriticalCellValue<Voltage>,
-        pub avg_ocv: Voltage,
-        pub delta_ocv: Voltage,
-        pub pack_ocv: Voltage,
+        pub max_ocv: CriticalCellValue<Volts>,
+        pub min_ocv: CriticalCellValue<Volts>,
+        pub avg_ocv: Volts,
+        pub delta_ocv: Volts,
+        pub pack_ocv: Volts,
         /// When the last OCV snapshot was taken
         pub last_settled_at: Option<Instant>,
 
-        pub pack_current: Option<Current>,
-        pub ts_voltage: Option<Voltage>,
-        pub soc: Option<Ratio>,
+        pub pack_current: Option<Amps>,
+        pub ts_voltage: Option<Volts>,
+        pub soc: Option<f32>,
 
         /// Deadline after which `open_cell_voltage` can be updated.
         ocv_timer: Option<Deadline>,
@@ -223,19 +219,19 @@ pub mod analyzer {
         ocv_is_first_reading: bool,
 
         /// The highest current chip temperature.
-        pub max_chiptemp: CriticalChipValue<Temperature>,
+        pub max_chiptemp: CriticalChipValue<Celsius>,
 
         /// Segment temperature averages.
-        pub segment_average_temps: IndexBySegment<Temperature>,
+        pub segment_average_temps: IndexBySegment<Celsius>,
         /// Segment OCV average voltages.
-        pub segment_average_volts: IndexBySegment<Voltage>,
+        pub segment_average_volts: IndexBySegment<Volts>,
         /// Total voltages for each segment.
-        pub segment_total_volts: IndexBySegment<Voltage>,
+        pub segment_total_volts: IndexBySegment<Volts>,
         /// Delta voltages for each segment.
-        pub segment_delta_volts: IndexBySegment<Voltage>,
+        pub segment_delta_volts: IndexBySegment<Volts>,
 
         /// Voltage of pack
-        pub pack_voltage: Voltage,
+        pub pack_voltage: Volts,
 
         /// Per-cell trust state for the sanitizer.
         pub sanitized_therms: IndexByChip<IndexByCell<ThermState>>,
@@ -243,67 +239,40 @@ pub mod analyzer {
     impl Analyzer {
         pub fn new() -> Self {
             Self {
-                corrected_cell_voltages: IndexByChip::from_fn(|_| IndexByCell::from_fn(|_| Voltage::new::<volt>(f32::MIN))),
+                corrected_cell_voltages: IndexByChip::from_fn(|_| IndexByCell::from_fn(|_| f32::MIN.volts())),
 
-                cell_resistance: IndexByChip::from_fn(|_| IndexByCell::from_fn(|_| Resistance::new::<ohm>(f32::MIN))),
-                open_cell_voltage: IndexByChip::from_fn(|_| IndexByCell::from_fn(|_| Voltage::new::<volt>(f32::MIN))),
+                cell_resistance: IndexByChip::from_fn(|_| IndexByCell::from_fn(|_| f32::MIN.ohms())),
+                open_cell_voltage: IndexByChip::from_fn(|_| IndexByCell::from_fn(|_| f32::MIN.volts())),
                 ow_fault: IndexByChip::from_fn(|_| IndexByCell::from_fn(|_| false)),
 
-                max_temp: CriticalCellValue {
-                    value: Temperature::new::<degree_celsius>(f32::MIN),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
-                min_temp: CriticalCellValue {
-                    value: Temperature::new::<degree_celsius>(f32::MAX),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
-                avg_temp: Temperature::new::<degree_celsius>(f32::MIN),
+                max_temp: CriticalCellValue { value: f32::MIN.celsius(), chip: ChipId::Chip0, cell: CellId::Cell1 },
+                min_temp: CriticalCellValue { value: f32::MAX.celsius(), chip: ChipId::Chip0, cell: CellId::Cell1 },
+                avg_temp: f32::MIN.celsius(),
 
-                on_board_temps: IndexByChip::from_fn(|_| IndexByOnboardTherm::from_fn(|_| Temperature::new::<degree_celsius>(f32::MIN))),
+                on_board_temps: IndexByChip::from_fn(|_| IndexByOnboardTherm::from_fn(|_| f32::MIN.celsius())),
 
-                max_voltage: CriticalCellValue {
-                    value: Voltage::new::<volt>(f32::MIN),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
-                min_voltage: CriticalCellValue {
-                    value: Voltage::new::<volt>(f32::MAX),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
-                avg_voltage: Voltage::new::<volt>(f32::MIN),
-                delta_voltage: Voltage::new::<volt>(f32::MIN),
+                max_voltage: CriticalCellValue { value: f32::MIN.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 },
+                min_voltage: CriticalCellValue { value: f32::MAX.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 },
+                avg_voltage: f32::MIN.volts(),
+                delta_voltage: f32::MIN.volts(),
 
-                max_ocv: CriticalCellValue {
-                    value: Voltage::new::<volt>(f32::MIN),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
-                min_ocv: CriticalCellValue {
-                    value: Voltage::new::<volt>(f32::MAX),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
-                avg_ocv: Voltage::new::<volt>(f32::MIN),
-                delta_ocv: Voltage::new::<volt>(f32::MIN),
-                pack_ocv: Voltage::new::<volt>(f32::MIN),
+                max_ocv: CriticalCellValue { value: f32::MIN.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 },
+                min_ocv: CriticalCellValue { value: f32::MAX.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 },
+                avg_ocv: f32::MIN.volts(),
+                delta_ocv: f32::MIN.volts(),
+                pack_ocv: f32::MIN.volts(),
 
                 ocv_timer: None,
                 ocv_is_first_reading: true,
 
-                max_chiptemp: CriticalChipValue {
-                    value: Temperature::new::<degree_celsius>(f32::MIN),
-                    chip: ChipId::Chip0,
-                },
+                max_chiptemp: CriticalChipValue { value: f32::MIN.celsius(), chip: ChipId::Chip0 },
 
-                segment_average_temps: IndexBySegment::from_fn(|_| Temperature::new::<degree_celsius>(f32::MIN)),
-                segment_average_volts: IndexBySegment::from_fn(|_| Voltage::new::<volt>(f32::MIN)),
-                segment_total_volts: IndexBySegment::from_fn(|_| Voltage::new::<volt>(f32::MIN)),
-                segment_delta_volts: IndexBySegment::from_fn(|_| Voltage::new::<volt>(f32::MIN)),
+                segment_average_temps: IndexBySegment::from_fn(|_| f32::MIN.celsius()),
+                segment_average_volts: IndexBySegment::from_fn(|_| f32::MIN.volts()),
+                segment_total_volts: IndexBySegment::from_fn(|_| f32::MIN.volts()),
+                segment_delta_volts: IndexBySegment::from_fn(|_| f32::MIN.volts()),
 
-                pack_voltage: Voltage::new::<volt>(f32::MIN),
+                pack_voltage: f32::MIN.volts(),
 
                 pack_current: None,
                 ts_voltage: None,
@@ -315,25 +284,14 @@ pub mod analyzer {
         }
 
         /// Rejects thermistor samples that are out of range or jump too far, and tracks min/max over only the trusted ones.
-        fn sanitize_temps(&mut self, cell_temps: &IndexByChip<IndexByCell<Temperature>>, die_temps: &IndexByChip<Temperature>) {
-            self.max_temp = CriticalCellValue {
-                value: Temperature::new::<degree_celsius>(f32::MIN),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
-            self.min_temp = CriticalCellValue {
-                value: Temperature::new::<degree_celsius>(f32::MAX),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
-            self.max_chiptemp = CriticalChipValue {
-                value: Temperature::new::<degree_celsius>(f32::MIN),
-                chip: ChipId::Chip0,
-            };
+        fn sanitize_temps(&mut self, cell_temps: &IndexByChip<IndexByCell<Celsius>>, die_temps: &IndexByChip<Celsius>) {
+            self.max_temp = CriticalCellValue { value: f32::MIN.celsius(), chip: ChipId::Chip0, cell: CellId::Cell1 };
+            self.min_temp = CriticalCellValue { value: f32::MAX.celsius(), chip: ChipId::Chip0, cell: CellId::Cell1 };
+            self.max_chiptemp = CriticalChipValue { value: f32::MIN.celsius(), chip: ChipId::Chip0 };
 
-            let mut total_temp = 0.0_f32;
+            let mut total_temp = 0.0.celsius();
             let mut valid_temp_count = 0_usize;
-            let mut total_seg_temp = 0.0_f32;
+            let mut total_seg_temp = 0.0.celsius();
             let mut valid_seg_temp_count = 0_usize;
 
             for chip in ChipId::iter() {
@@ -351,8 +309,8 @@ pub mod analyzer {
                             self.min_temp = CriticalCellValue { value: temp, chip, cell }
                         }
 
-                        total_temp += temp.get::<degree_celsius>();
-                        total_seg_temp += temp.get::<degree_celsius>();
+                        total_temp += temp;
+                        total_seg_temp += temp;
                         valid_temp_count += 1;
                         valid_seg_temp_count += 1;
                     }
@@ -360,10 +318,10 @@ pub mod analyzer {
 
                 if chip.is_beta() {
                     if valid_seg_temp_count > 0 {
-                        self.segment_average_temps[chip.segment()] = Temperature::new::<degree_celsius>(total_seg_temp / valid_seg_temp_count as f32);
+                        self.segment_average_temps[chip.segment()] = total_seg_temp / (valid_seg_temp_count as f32);
                     }
 
-                    total_seg_temp = 0.0;
+                    total_seg_temp = 0.0.celsius();
                     valid_seg_temp_count = 0;
                 }
 
@@ -374,14 +332,14 @@ pub mod analyzer {
             }
 
             if valid_temp_count > 0 {
-                self.avg_temp = Temperature::new::<degree_celsius>(total_temp / valid_temp_count as f32);
+                self.avg_temp = total_temp / (valid_temp_count as f32);
             }
         }
 
         /// Doesn't really actually do that much calculating. Basically just moves data into `self.cell_voltages`, choosing the source
         /// register depending on if we are charging or not. Also has to do some post-processing corrections for 25A specifically (since this was in TSECU-Shepherd code).
         /// This doesn't modify anything in the cache itself (since that's raw reads), this just initializes (and post-processes) the Analyzer's cell voltage data.
-        fn calc_cell_voltages(&mut self, cell_voltages: &IndexByChip<IndexByCell<Voltage>>) {
+        fn calc_cell_voltages(&mut self, cell_voltages: &IndexByChip<IndexByCell<Volts>>) {
             #[cfg(not(feature = "hil"))]
             let state = crate::state_machine::state();
 
@@ -394,15 +352,15 @@ pub mod analyzer {
                 {
                     // Constants and comments from TSECU-Shepherd
                     // 25A patch only: alpha lowest and beta highest need to be offset correctly
-                    const UNIT_RES: ResistancePerLength = ResistancePerLength::from_ohms_per_millimeter(0.00139_f32); // from 1/2 oz copper, 0.71mm trace width, 30C
-                    const TRACE_LEN_ALPHA: Length = Length::from_millimeters(234.56_f32 + 27.23_f32);
-                    const TRACE_LEN_BETA: Length = Length::from_millimeters(116.36_f32 + 27.431_f32);
-                    const FUSE_RES: Resistance = Resistance::from_ohms(0.1637_f32);
-                    const TRACE_RES_ONBOARD_ALPHA: Resistance = Resistance::from_ohms(0.015_f32); // ohms, correction offset
-                    const TRACE_RES_ONBOARD_BETA: Resistance = Resistance::from_ohms(0.20_f32); // ohms, correction offset
+                    const UNIT_RES: OhmsPerMillimeter = OhmsPerMillimeter::new(0.00139); // from 1/2 oz copper, 0.71mm trace width, 30C
+                    const TRACE_LEN_ALPHA: Millimeters = Millimeters::new(234.56 + 27.23);
+                    const TRACE_LEN_BETA: Millimeters = Millimeters::new(116.36 + 27.431);
+                    const FUSE_RES: Ohms = Ohms::new(0.1637_f32);
+                    const TRACE_RES_ONBOARD_ALPHA: Ohms = Ohms::new(0.015); // ohms, correction offset
+                    const TRACE_RES_ONBOARD_BETA: Ohms = Ohms::new(0.20); // ohms, correction offset
 
                     // The distance times the unit resistance, plus the resistance of the fuse
-                    let (res, cell): (Resistance, CellId) = match chip.kind() {
+                    let (res, cell): (Ohms, CellId) = match chip.kind() {
                         ChipKind::Beta => {
                             let res = (UNIT_RES * TRACE_LEN_BETA) + FUSE_RES + TRACE_RES_ONBOARD_BETA;
                             (res, CellId::Cell13)
@@ -416,10 +374,10 @@ pub mod analyzer {
                     let curr_bal = match state {
                         // measured on 4/5/2026, the current through the cells when in charging mode single shot C ADCs
                         // redone to be higher 4/8 sans measurement
-                        BmsState::Charging => Current::from_amps(0.029_f32),
+                        BmsState::Charging => Amps::new(0.029),
 
                         // measured on 4/5/2026, the current through the cells when in active mode continous C/S read compare
-                        _ => Current::from_amps(0.031_f32),
+                        _ => Amps::new(0.031),
                     };
 
                     // I*R is the way
@@ -434,30 +392,14 @@ pub mod analyzer {
         /// This should be called after `open_cell_voltage` has been initialized with actual stuff.
         pub async fn calc_pack_voltage_stats(&mut self) {
             // Reset the last cycle's critical values.
-            self.max_voltage = CriticalCellValue {
-                value: Voltage::new::<volt>(f32::MIN),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
-            self.max_ocv = CriticalCellValue {
-                value: Voltage::new::<volt>(f32::MIN),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
-            self.min_voltage = CriticalCellValue {
-                value: Voltage::new::<volt>(f32::MAX),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
-            self.min_ocv = CriticalCellValue {
-                value: Voltage::new::<volt>(f32::MAX),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
+            self.max_voltage = CriticalCellValue { value: f32::MIN.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 };
+            self.max_ocv = CriticalCellValue { value: f32::MIN.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 };
+            self.min_voltage = CriticalCellValue { value: f32::MAX.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 };
+            self.min_ocv = CriticalCellValue { value: f32::MAX.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 };
 
-            let mut total_volt: Voltage = Voltage::new::<volt>(0_f32);
-            let mut total_ocv: Voltage = Voltage::new::<volt>(0_f32);
-            let mut total_seg_volt: Voltage = Voltage::new::<volt>(0_f32);
+            let mut total_volt = 0.0.volts();
+            let mut total_ocv = 0.0.volts();
+            let mut total_seg_volt = 0.0.volts();
 
             static BETA_COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
@@ -489,7 +431,7 @@ pub mod analyzer {
                     self.segment_average_volts[chip.segment()] = total_seg_volt / (NUM_CELLS_PER_SEGMENT as f32);
                     self.segment_total_volts[chip.segment()] = total_seg_volt;
                     self.segment_delta_volts[chip.segment()] = self.max_voltage.value() - self.min_voltage.value();
-                    total_seg_volt = Voltage::new::<volt>(0_f32);
+                    total_seg_volt = 0.0.volts();
                 }
                 defmt_monitor::monitor!("AnalyzerDebug/Misc/BETA_COUNT", desc = "Times is_beta() has been true!", "{=u32}", BETA_COUNT.load(core::sync::atomic::Ordering::Relaxed));
             }
@@ -502,18 +444,19 @@ pub mod analyzer {
             self.pack_ocv = total_ocv;
             self.delta_ocv = self.max_ocv.value() - self.min_ocv.value();
 
-            // Update cell voltage too low fault
+            const CELL_VOLTAGE_TOO_LOW: Volts = Volts::new(2.5);
+            const CELL_VOLTAGE_TOO_HIGH: Volts = Volts::new(4.2);
+
             if !self.ocv_is_first_reading {
-                if self.min_ocv.value() < Voltage::from_volts(2.5) {
+                // Update cell voltage too low fault
+                if self.min_ocv.value() < CELL_VOLTAGE_TOO_LOW {
                     faults::queue(FaultCommand::CellVoltageTooLow(PassFailAction::NotifyBad)).await;
                 } else {
                     faults::queue(FaultCommand::CellVoltageTooLow(PassFailAction::NotifyOkay)).await;
                 }
 
                 // Update cell voltage too high fault
-                // (note: the separate CellChargeVoltageTooHigh fault from TSECU-Shepherd is combined with CellVoltageTooHigh now, they just check different values depending on state)
-                let max = if crate::state_machine::state().is_charging() { Voltage::from_volts(4.2) } else { Voltage::from_volts(4.2) };
-                if self.max_ocv.value() > max {
+                if self.max_ocv.value() > CELL_VOLTAGE_TOO_HIGH {
                     faults::queue(FaultCommand::CellVoltageTooHigh(PassFailAction::NotifyBad)).await;
                 } else {
                     faults::queue(FaultCommand::CellVoltageTooHigh(PassFailAction::NotifyOkay)).await;
@@ -521,27 +464,27 @@ pub mod analyzer {
             }
 
             // Update chip temp fault
-            if self.max_chiptemp.value() > Temperature::from_celsius(60.0) {
+            if self.max_chiptemp.value() > Celsius::new(60.0) {
                 faults::queue(FaultCommand::DieTempMaximumFault(PassFailAction::NotifyBad)).await;
             } else {
                 faults::queue(FaultCommand::DieTempMaximumFault(PassFailAction::NotifyOkay)).await;
             }
         }
 
-        pub async fn detect_cell_open_wire(&mut self, _s_voltages_ow_even_on: &IndexByChip<IndexByCell<Voltage>>, _s_voltages_ow_odd_on: &IndexByChip<IndexByCell<Voltage>>) {
+        pub async fn detect_cell_open_wire(&mut self, _s_voltages_ow_even_on: &IndexByChip<IndexByCell<impl Voltage>>, _s_voltages_ow_odd_on: &IndexByChip<IndexByCell<impl Voltage>>) {
             let mut open_wire_fault_active = false;
 
             for chip in ChipId::iter() {
                 for cell in CellId::iter() {
                     struct Comparison {
-                        excited: Voltage,
-                        baseline: Voltage,
+                        excited: Volts,
+                        baseline: Volts,
                     }
 
                     // Cell voltage when even cells were excited and odd cells were left normal.
-                    let even_excited: Voltage = _s_voltages_ow_even_on[chip][cell];
+                    let even_excited: Volts = _s_voltages_ow_even_on[chip][cell].into_volts();
                     // Cell voltage when odd cells were excited and even cells were left normal.
-                    let odd_excited: Voltage = _s_voltages_ow_odd_on[chip][cell];
+                    let odd_excited: Volts = _s_voltages_ow_odd_on[chip][cell].into_volts();
 
                     let depends: Comparison = if cell.is_even() {
                         // This cell is even, so its `excited` voltage comes from when only even cells were excited,
@@ -553,17 +496,17 @@ pub mod analyzer {
                         Comparison { excited: odd_excited, baseline: even_excited }
                     };
 
-                    let drop: Voltage = depends.baseline - depends.excited;
-                    let drop_percent: Ratio = { if depends.baseline > Voltage::zero() { drop / depends.baseline } else { Ratio::new::<ratio>(0_f32) } };
+                    let drop: Volts = depends.baseline - depends.excited;
+                    let drop_percent: f32 = { if depends.baseline > 0.0.volts() { drop / depends.baseline } else { 0.0 } };
 
                     /// Open-wire threshold while the S-ADC switch is active.
-                    const CELL_OPEN_WIRE_MAX_DROP_PERCENT: Ratio = Ratio::from_ratio(0.15).expect("Invalid Ratio.");
+                    const CELL_OPEN_WIRE_MAX_DROP_PERCENT: f32 = 0.15;
 
                     let is_open = drop_percent > CELL_OPEN_WIRE_MAX_DROP_PERCENT;
                     self.ow_fault[chip][cell] = is_open;
                     open_wire_fault_active = open_wire_fault_active || is_open;
                     if is_open {
-                        defmt::warn!("[OW] Open wire: Chip={}, Cell={}, even_excited={} V, odd_excited={} V, drop={} V, drop_percent={} %", chip, cell, even_excited.get::<volt>(), odd_excited.get::<volt>(), drop.get::<volt>(), drop_percent.get::<percent>());
+                        defmt::warn!("[OW] Open wire: Chip={}, Cell={}, even_excited={}, odd_excited={}, drop={}, drop_percent={} %", chip, cell, even_excited, odd_excited, drop, drop_percent);
                     }
                 }
             }
@@ -579,13 +522,13 @@ pub mod analyzer {
             use crate::helpers::deadline::Deadline;
             use embassy_time::{Duration};
 
-            const OCV_CURR_THRESH: Current = Current::from_amps(0.5_f32);
+            const OCV_CURR_THRESH: Amps = Amps::new(0.5);
             const OCV_TIMER_DURATION: Duration = Duration::from_millis(1500);
 
             let Some(data) = crate::hv_plate::cache().get_current_voltage().nice().try_get() else {
                 return; // u_TODO probably should be redundancy here so should get from charger or DTI also so this isnt a failure case
             };
-            let mut pack_current = data.data().pack_current;
+            let pack_current = data.data().pack_current;
             let mut update_ocv = false;
 
             let ocv_update_allowed: bool = { pack_current.abs() < OCV_CURR_THRESH && crate::charging::charger_output_disabled() && !crate::charging::are_we_actively_balancing().as_bool() };
@@ -595,9 +538,9 @@ pub mod analyzer {
             defmt_monitor::monitor!("AnalyzerDebug/calc_open_cell_voltage()/ocv_timer", desc = "", "{}", self.ocv_timer);
 
             if self.ocv_is_first_reading {
-                let last_cell: Voltage = self.corrected_cell_voltages[ChipId::last()][CellId::last()];
+                let last_cell: Volts = self.corrected_cell_voltages[ChipId::last()][CellId::last()];
 
-                if last_cell > Voltage::from_volts(1.0_f32) && last_cell < Voltage::from_volts(5.0_f32) {
+                if last_cell > (1.0.volts()) && last_cell < (5.0.volts()) {
                     self.ocv_is_first_reading = false;
                     update_ocv = true;
                 }
@@ -640,7 +583,6 @@ pub mod analyzer {
                 types::{CellTemperatures, CellVoltage, PackSocStatus, SegmentAverageVoltages, SegmentTotalVoltages, SegmentTemperatures},
             },
             segments::{SEGMENTS_FRESH_DATA_SIGNAL, SEGMENTS_OPENWIRE_RAN_SIGNAL, SegmentId},
-            units::{degree_celsius, volt},
         };
         use crate::segments;
         use crate::state_machine::{BmsState};
@@ -680,7 +622,8 @@ pub mod analyzer {
                 BmsState::Charging => *normal_cell_voltages.get().data(),
                 // If we are not charging, get filtered cell voltages.
                 _ => *filtered_cell_voltages.get().data(),
-            };
+            }
+            .map(|h| h.map(|h| h.into_volts()));
 
             let analyzer = working_analyzer.get_or_insert_with(|| Analyzer::new());
 
@@ -693,7 +636,7 @@ pub mod analyzer {
             let onboard_temps = IndexByChip::from_fn(|chip| temps[chip].on_board_temps);
             analyzer.on_board_temps = onboard_temps;
 
-            let die_temps: IndexByChip<Temperature> = IndexByChip::from_fn(|chip| status_a.get().data()[chip].itmp);
+            let die_temps: IndexByChip<Celsius> = IndexByChip::from_fn(|chip| status_a.get().data()[chip].itmp.into_celsius());
 
             let soc_data = crate::hv_plate::soc_data();
             // u_TODO - decide which current to prefer: the current reading as read by the 2950 could be better if we calibrate the shunt properly
@@ -721,13 +664,13 @@ pub mod analyzer {
 
             can::send(
                 CellVoltage {
-                    high_val: analyzer.max_ocv.value().get::<volt>(),
+                    high_val: analyzer.max_ocv.value().into_f32(),
                     high_cell: analyzer.max_ocv.cell().as_u8(),
                     high_chip: analyzer.max_ocv.chip().as_u8(),
-                    low_val: analyzer.min_ocv.value().get::<volt>(),
+                    low_val: analyzer.min_ocv.value().into_f32(),
                     low_chip: analyzer.min_ocv.chip().as_u8(),
                     low_cell: analyzer.min_ocv.cell().as_u8(),
-                    avg_val: analyzer.avg_ocv.get::<volt>(),
+                    avg_val: analyzer.avg_ocv.into_f32(),
                 }
                 .as_frame(),
             )
@@ -735,13 +678,13 @@ pub mod analyzer {
 
             #[cfg(defmt_monitor)]
             '_defmt_monitor: {
-                defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/high_val", desc = "Value of highest open cell voltage, in volts.", "{=f32}", analyzer.max_ocv.value().get::<volt>());
+                defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/high_val", desc = "Value of highest open cell voltage, in volts.", "{=f32}", analyzer.max_ocv.value().into_f32());
                 defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/high_cell", desc = "The cell `high_val` was measured from.", "{}", analyzer.max_ocv.cell());
                 defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/high_chip", desc = "The chip `high_val` was measured from.", "{}", analyzer.max_ocv.chip());
-                defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/low_val", desc = "Value of lowest cell voltage, in volts.", "{=f32}", analyzer.min_ocv.value().get::<volt>());
+                defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/low_val", desc = "Value of lowest cell voltage, in volts.", "{=f32}", analyzer.min_ocv.value().into_f32());
                 defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/low_cell", desc = "The cell `low_val` was measured from.", "{}", analyzer.min_ocv.cell());
                 defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/low_chip", desc = "The chip `low_val` was measured from.", "{}", analyzer.min_ocv.chip());
-                defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/avg_val", desc = "The average cell voltage, in volts.", "{=f32}", analyzer.avg_ocv.get::<volt>());
+                defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/avg_val", desc = "The average cell voltage, in volts.", "{=f32}", analyzer.avg_ocv.into_f32());
                 let mut count = 0;
                 for chip in ChipId::iter() {
                     for cell in CellId::iter() {
@@ -758,10 +701,10 @@ pub mod analyzer {
 
             can::send(
                 SegmentAverageVoltages {
-                    seg1: analyzer.segment_average_volts[SegmentId::Segment0].get::<volt>(),
-                    seg2: analyzer.segment_average_volts[SegmentId::Segment1].get::<volt>(),
-                    seg3: analyzer.segment_average_volts[SegmentId::Segment2].get::<volt>(),
-                    seg4: analyzer.segment_average_volts[SegmentId::Segment3].get::<volt>(),
+                    seg1: analyzer.segment_average_volts[SegmentId::Segment0].into_f32(),
+                    seg2: analyzer.segment_average_volts[SegmentId::Segment1].into_f32(),
+                    seg3: analyzer.segment_average_volts[SegmentId::Segment2].into_f32(),
+                    seg4: analyzer.segment_average_volts[SegmentId::Segment3].into_f32(),
 
                     seg5: {
                         #[cfg(feature = "four-segments")]
@@ -771,7 +714,7 @@ pub mod analyzer {
 
                         #[cfg(not(feature = "four-segments"))]
                         {
-                            analyzer.segment_average_volts[SegmentId::Segment4].get::<volt>()
+                            analyzer.segment_average_volts[SegmentId::Segment4].into_f32()
                         }
                     },
                 }
@@ -782,16 +725,16 @@ pub mod analyzer {
             #[cfg(defmt_monitor)]
             '_defmt_monitor: {
                 for segment in SegmentId::iter() {
-                    defmt_monitor::monitor!(["AnalyzerDebug/SegmentAverageVoltages/seg_{=u8}/", segment.as_u8()], desc = "Average voltage for this segment, in volts.", "{=f32}", analyzer.segment_average_volts[segment].get::<volt>());
+                    defmt_monitor::monitor!(["AnalyzerDebug/SegmentAverageVoltages/seg_{=u8}/", segment.as_u8()], desc = "Average voltage for this segment, in volts.", "{=f32}", analyzer.segment_average_volts[segment].into_f32());
                 }
             }
 
             can::send(
                 SegmentTotalVoltages {
-                    seg1: analyzer.segment_total_volts[SegmentId::Segment0].get::<volt>(),
-                    seg2: analyzer.segment_total_volts[SegmentId::Segment1].get::<volt>(),
-                    seg3: analyzer.segment_total_volts[SegmentId::Segment2].get::<volt>(),
-                    seg4: analyzer.segment_total_volts[SegmentId::Segment3].get::<volt>(),
+                    seg1: analyzer.segment_total_volts[SegmentId::Segment0].into_f32(),
+                    seg2: analyzer.segment_total_volts[SegmentId::Segment1].into_f32(),
+                    seg3: analyzer.segment_total_volts[SegmentId::Segment2].into_f32(),
+                    seg4: analyzer.segment_total_volts[SegmentId::Segment3].into_f32(),
 
                     seg5: {
                         #[cfg(feature = "four-segments")]
@@ -801,7 +744,7 @@ pub mod analyzer {
 
                         #[cfg(not(feature = "four-segments"))]
                         {
-                            analyzer.segment_total_volts[SegmentId::Segment4].get::<volt>()
+                            analyzer.segment_total_volts[SegmentId::Segment4].into_f32()
                         }
                     },
                 }
@@ -812,19 +755,19 @@ pub mod analyzer {
             #[cfg(defmt_monitor)]
             '_defmt_monitor: {
                 for segment in SegmentId::iter() {
-                    defmt_monitor::monitor!(["AnalyzerDebug/SegmentTotalVoltages/seg_{=u8}/", segment.as_u8()], desc = "Total voltage for this segment, in volts.", "{=f32}", analyzer.segment_total_volts[segment].get::<volt>());
+                    defmt_monitor::monitor!(["AnalyzerDebug/SegmentTotalVoltages/seg_{=u8}/", segment.as_u8()], desc = "Total voltage for this segment, in volts.", "{=f32}", analyzer.segment_total_volts[segment].into_f32());
                 }
             }
 
             can::send(
                 CellTemperatures {
-                    high_val: analyzer.max_temp.value().get::<degree_celsius>(),
+                    high_val: analyzer.max_temp.value().into_f32(),
                     high_cell: analyzer.max_temp.cell().as_u8(),
                     high_chip: analyzer.max_temp.chip().as_u8(),
-                    low_val: analyzer.min_temp.value().get::<degree_celsius>(),
+                    low_val: analyzer.min_temp.value().into_f32(),
                     low_chip: analyzer.min_temp.chip().as_u8(),
                     low_cell: analyzer.min_temp.cell().as_u8(),
-                    avg_val: analyzer.avg_temp.get::<degree_celsius>(),
+                    avg_val: analyzer.avg_temp.into_f32(),
                 }
                 .as_frame(),
             )
@@ -832,21 +775,21 @@ pub mod analyzer {
 
             #[cfg(defmt_monitor)]
             '_defmt_monitor: {
-                defmt_monitor::monitor!("AnalyzerDebug/CellTemperatures/high_val", desc = "Value of highest cell temperature, in degrees celsius.", "{=f32}", analyzer.max_temp.value().get::<degree_celsius>());
+                defmt_monitor::monitor!("AnalyzerDebug/CellTemperatures/high_val", desc = "Value of highest cell temperature, in degrees celsius.", "{=f32}", analyzer.max_temp.value().into_f32());
                 defmt_monitor::monitor!("AnalyzerDebug/CellTemperatures/high_cell", desc = "The cell `high_val` was measured from.", "{}", analyzer.max_temp.cell());
                 defmt_monitor::monitor!("AnalyzerDebug/CellTemperatures/high_chip", desc = "The chip `high_val` was measured from.", "{}", analyzer.max_temp.chip());
-                defmt_monitor::monitor!("AnalyzerDebug/CellTemperatures/low_val", desc = "Value of lowest cell temperature, in degree celsius.", "{=f32}", analyzer.min_temp.value().get::<degree_celsius>());
+                defmt_monitor::monitor!("AnalyzerDebug/CellTemperatures/low_val", desc = "Value of lowest cell temperature, in degree celsius.", "{=f32}", analyzer.min_temp.value().into_f32());
                 defmt_monitor::monitor!("AnalyzerDebug/CellTemperatures/low_cell", desc = "The cell `low_val` was measured from.", "{}", analyzer.min_temp.cell());
                 defmt_monitor::monitor!("AnalyzerDebug/CellTemperatures/low_chip", desc = "The chip `low_val` was measured from.", "{}", analyzer.min_temp.chip());
-                defmt_monitor::monitor!("AnalyzerDebug/CellTemperatures/avg_val", desc = "The average cell temperature in degrees celsius.", "{}", analyzer.avg_temp.get::<degree_celsius>());
+                defmt_monitor::monitor!("AnalyzerDebug/CellTemperatures/avg_val", desc = "The average cell temperature in degrees celsius.", "{}", analyzer.avg_temp.into_f32());
             }
 
             can::send(
                 SegmentTemperatures {
-                    seg1: analyzer.segment_average_temps[SegmentId::Segment0].get::<degree_celsius>(),
-                    seg2: analyzer.segment_average_temps[SegmentId::Segment1].get::<degree_celsius>(),
-                    seg3: analyzer.segment_average_temps[SegmentId::Segment2].get::<degree_celsius>(),
-                    seg4: analyzer.segment_average_temps[SegmentId::Segment3].get::<degree_celsius>(),
+                    seg1: analyzer.segment_average_temps[SegmentId::Segment0].into_f32(),
+                    seg2: analyzer.segment_average_temps[SegmentId::Segment1].into_f32(),
+                    seg3: analyzer.segment_average_temps[SegmentId::Segment2].into_f32(),
+                    seg4: analyzer.segment_average_temps[SegmentId::Segment3].into_f32(),
 
                     seg5: {
                         #[cfg(feature = "four-segments")]
@@ -856,7 +799,7 @@ pub mod analyzer {
 
                         #[cfg(not(feature = "four-segments"))]
                         {
-                            analyzer.segment_average_temps[SegmentId::Segment4].get::<degree_celsius>()
+                            analyzer.segment_average_temps[SegmentId::Segment4].into_f32()
                         }
                     },
                 }
@@ -867,24 +810,24 @@ pub mod analyzer {
             #[cfg(defmt_monitor)]
             '_defmt_monitor: {
                 for segment in SegmentId::iter() {
-                    defmt_monitor::monitor!(["AnalyzerDebug/SegmentTemperatures/seg_{=u8}/", segment.as_u8()], desc = "Temperature for this segment, in degrees celsius.", "{=f32}", analyzer.segment_average_temps[segment].get::<degree_celsius>());
+                    defmt_monitor::monitor!(["AnalyzerDebug/SegmentTemperatures/seg_{=u8}/", segment.as_u8()], desc = "Temperature for this segment, in degrees celsius.", "{=f32}", analyzer.segment_average_temps[segment].into_f32());
                 }
             }
 
-            let pack_soc = analyzer.soc.map_or(0.0_f32, |soc| soc.get::<ratio>());
+            let pack_soc = analyzer.soc.map_or(0.0_f32, |soc| soc);
             can::send(PackSocStatus { pack_soc, pack_soc_drift: soc_data.drift }.as_frame()).await;
 
             #[cfg(defmt_monitor)]
             '_defmt_monitor: {
-                defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/pack_soc", desc = "Pack state of charge, 0.0 to 1.0. NaN until an open-circuit voltage has seeded the count, so a gap in the trace means no estimate rather than an empty pack.", "{=f32}", analyzer.soc.map_or(f32::NAN, |soc| soc.get::<ratio>()));
+                defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/pack_soc", desc = "Pack state of charge, 0.0 to 1.0. NaN until an open-circuit voltage has seeded the count, so a gap in the trace means no estimate rather than an empty pack.", "{=f32}", analyzer.soc.map_or(f32::NAN, |soc| soc));
                 defmt_monitor::monitor!("AnalyzerDebug/PackSocStatus/pack_soc_drift", desc = "Gap the last OCV seed found against the coulomb count, in state of charge. Positive means the OCV read higher.", "{=f32}", soc_data.drift);
             }
 
             can::send(
                 EnergyMeterTemperatureMsg {
-                    max_temp: (analyzer.max_temp.value.get::<degree_celsius>() * 10.0) as u16,
-                    min_temp: (analyzer.min_temp.value.get::<degree_celsius>() * 10.0) as u16,
-                    avg_temp: (analyzer.avg_temp.get::<degree_celsius>() * 10.0) as u16,
+                    max_temp: (analyzer.max_temp.value.into_f32() * 10.0) as u16,
+                    min_temp: (analyzer.min_temp.value.into_f32() * 10.0) as u16,
+                    avg_temp: (analyzer.avg_temp.into_f32() * 10.0) as u16,
                 }
                 .as_frame(),
             )
@@ -892,19 +835,19 @@ pub mod analyzer {
 
             #[cfg(defmt_monitor)]
             '_defmt_monitor: {
-                defmt_monitor::monitor!("AnalyzerDebug/EnergyMeter/max_temp", desc = "Maximum cell temperature sent to energy meter as 10 * C in u16.", "{=u16}", (analyzer.max_temp.value.get::<degree_celsius>() * 10.0) as u16);
-                defmt_monitor::monitor!("AnalyzerDebug/EnergyMeter/min_temp", desc = "Minimum cell temperature sent to energy meter as 10 * C in u16.", "{=u16}", (analyzer.min_temp.value.get::<degree_celsius>() * 10.0) as u16);
-                defmt_monitor::monitor!("AnalyzerDebug/EnergyMeter/avg_temp", desc = "Average cell temperature sent to energy meter as 10 * C in u16.", "{=u16}", (analyzer.avg_temp.get::<degree_celsius>() * 10.0) as u16);
+                defmt_monitor::monitor!("AnalyzerDebug/EnergyMeter/max_temp", desc = "Maximum cell temperature sent to energy meter as 10 * C in u16.", "{=u16}", (analyzer.max_temp.value.into_f32() * 10.0) as u16);
+                defmt_monitor::monitor!("AnalyzerDebug/EnergyMeter/min_temp", desc = "Minimum cell temperature sent to energy meter as 10 * C in u16.", "{=u16}", (analyzer.min_temp.value.into_f32() * 10.0) as u16);
+                defmt_monitor::monitor!("AnalyzerDebug/EnergyMeter/avg_temp", desc = "Average cell temperature sent to energy meter as 10 * C in u16.", "{=u16}", (analyzer.avg_temp.into_f32() * 10.0) as u16);
             }
 
             #[cfg(defmt_monitor)]
             '_defmt_monitor: {
-                defmt_monitor::monitor!("AnalyzerDebug/Misc/avg_voltage", desc = "Average voltage, in volts.", "{=f32}", analyzer.avg_voltage.get::<volt>());
-                defmt_monitor::monitor!("AnalyzerDebug/Misc/pack_voltage", desc = "Pack voltage, in volts.", "{=f32}", analyzer.pack_voltage.get::<volt>());
-                defmt_monitor::monitor!("AnalyzerDebug/Misc/delta_voltage", desc = "Delta voltage, in volts.", "{=f32}", analyzer.delta_voltage.get::<volt>());
-                defmt_monitor::monitor!("AnalyzerDebug/Misc/avg_ocv", desc = "Average Open Cell Voltage, in volts.", "{=f32}", analyzer.avg_ocv.get::<volt>());
-                defmt_monitor::monitor!("AnalyzerDebug/Misc/pack_ocv", desc = "Pack Open Cell Voltage, in volts.", "{=f32}", analyzer.pack_ocv.get::<volt>());
-                defmt_monitor::monitor!("AnalyzerDebug/Misc/delta_ocv", desc = "Delta Open Cell Voltage, in volts.", "{=f32}", analyzer.delta_ocv.get::<volt>());
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/avg_voltage", desc = "Average voltage, in volts.", "{=f32}", analyzer.avg_voltage.into_f32());
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/pack_voltage", desc = "Pack voltage, in volts.", "{=f32}", analyzer.pack_voltage.into_f32());
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/delta_voltage", desc = "Delta voltage, in volts.", "{=f32}", analyzer.delta_voltage.into_f32());
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/avg_ocv", desc = "Average Open Cell Voltage, in volts.", "{=f32}", analyzer.avg_ocv.into_f32());
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/pack_ocv", desc = "Pack Open Cell Voltage, in volts.", "{=f32}", analyzer.pack_ocv.into_f32());
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/delta_ocv", desc = "Delta Open Cell Voltage, in volts.", "{=f32}", analyzer.delta_ocv.into_f32());
             }
 
             #[cfg(defmt_monitor)]
@@ -914,8 +857,8 @@ pub mod analyzer {
                 // Per-cell data.
                 for chip in ChipId::iter() {
                     for cell in CellId::iter() {
-                        defmt_monitor::monitor!(["AnalyzerDebug/Cells/chip_{=u8}/cell_{=u8}/corrected_voltage", chip.as_u8(), cell.as_u8()], desc = "Cell voltage after the 25A trace/fuse correction, in volts.", "{=f32}", analyzer.corrected_cell_voltages[chip][cell].get::<volt>());
-                        defmt_monitor::monitor!(["AnalyzerDebug/Cells/chip_{=u8}/cell_{=u8}/open_cell_voltage", chip.as_u8(), cell.as_u8()], desc = "Open cell voltage from the last settled snapshot, in volts.", "{=f32}", analyzer.open_cell_voltage[chip][cell].get::<volt>());
+                        defmt_monitor::monitor!(["AnalyzerDebug/Cells/chip_{=u8}/cell_{=u8}/corrected_voltage", chip.as_u8(), cell.as_u8()], desc = "Cell voltage after the 25A trace/fuse correction, in volts.", "{=f32}", analyzer.corrected_cell_voltages[chip][cell].into_f32());
+                        defmt_monitor::monitor!(["AnalyzerDebug/Cells/chip_{=u8}/cell_{=u8}/open_cell_voltage", chip.as_u8(), cell.as_u8()], desc = "Open cell voltage from the last settled snapshot, in volts.", "{=f32}", analyzer.open_cell_voltage[chip][cell].into_f32());
                         defmt_monitor::monitor!(["AnalyzerDebug/Cells/chip_{=u8}/cell_{=u8}/ow_fault", chip.as_u8(), cell.as_u8()], desc = "Whether the last open-wire check flagged this cell.", "{=bool}", analyzer.ow_fault[chip][cell]);
                     }
                 }
@@ -923,42 +866,42 @@ pub mod analyzer {
                 // On-board thermistors.
                 for chip in ChipId::iter() {
                     let temps = &analyzer.on_board_temps[chip];
-                    defmt_monitor::monitor!(["AnalyzerDebug/OnboardTemps/chip_{=u8}/alpha_balancing_bank", chip.as_u8()], desc = "Alpha balancing bank thermistor, in degrees celsius.", "{=f32}", temps[OnboardThermIndex::ThermAlphaBalancingBank].get::<degree_celsius>());
-                    defmt_monitor::monitor!(["AnalyzerDebug/OnboardTemps/chip_{=u8}/chips", chip.as_u8()], desc = "Thermistor near the chips, in degrees celsius.", "{=f32}", temps[OnboardThermIndex::ThermChips].get::<degree_celsius>());
-                    defmt_monitor::monitor!(["AnalyzerDebug/OnboardTemps/chip_{=u8}/beta_balancing_bank", chip.as_u8()], desc = "Beta balancing bank thermistor, in degrees celsius.", "{=f32}", temps[OnboardThermIndex::ThermBetaBalancingBank].get::<degree_celsius>());
+                    defmt_monitor::monitor!(["AnalyzerDebug/OnboardTemps/chip_{=u8}/alpha_balancing_bank", chip.as_u8()], desc = "Alpha balancing bank thermistor, in degrees celsius.", "{=f32}", temps[OnboardThermIndex::ThermAlphaBalancingBank].into_f32());
+                    defmt_monitor::monitor!(["AnalyzerDebug/OnboardTemps/chip_{=u8}/chips", chip.as_u8()], desc = "Thermistor near the chips, in degrees celsius.", "{=f32}", temps[OnboardThermIndex::ThermChips].into_f32());
+                    defmt_monitor::monitor!(["AnalyzerDebug/OnboardTemps/chip_{=u8}/beta_balancing_bank", chip.as_u8()], desc = "Beta balancing bank thermistor, in degrees celsius.", "{=f32}", temps[OnboardThermIndex::ThermBetaBalancingBank].into_f32());
                 }
 
                 // Corrected cell voltage max/mins.
-                defmt_monitor::monitor!("AnalyzerDebug/CorrectedCellVoltage/high_val", desc = "Value of highest corrected cell voltage, in volts.", "{=f32}", analyzer.max_voltage.value().get::<volt>());
+                defmt_monitor::monitor!("AnalyzerDebug/CorrectedCellVoltage/high_val", desc = "Value of highest corrected cell voltage, in volts.", "{=f32}", analyzer.max_voltage.value().into_f32());
                 defmt_monitor::monitor!("AnalyzerDebug/CorrectedCellVoltage/high_cell", desc = "The cell `high_val` was measured from.", "{}", analyzer.max_voltage.cell());
                 defmt_monitor::monitor!("AnalyzerDebug/CorrectedCellVoltage/high_chip", desc = "The chip `high_val` was measured from.", "{}", analyzer.max_voltage.chip());
-                defmt_monitor::monitor!("AnalyzerDebug/CorrectedCellVoltage/low_val", desc = "Value of lowest corrected cell voltage, in volts.", "{=f32}", analyzer.min_voltage.value().get::<volt>());
+                defmt_monitor::monitor!("AnalyzerDebug/CorrectedCellVoltage/low_val", desc = "Value of lowest corrected cell voltage, in volts.", "{=f32}", analyzer.min_voltage.value().into_f32());
                 defmt_monitor::monitor!("AnalyzerDebug/CorrectedCellVoltage/low_cell", desc = "The cell `low_val` was measured from.", "{}", analyzer.min_voltage.cell());
                 defmt_monitor::monitor!("AnalyzerDebug/CorrectedCellVoltage/low_chip", desc = "The chip `low_val` was measured from.", "{}", analyzer.min_voltage.chip());
 
                 // Die temps.
-                defmt_monitor::monitor!("AnalyzerDebug/ChipTemperature/high_val", desc = "Highest ADBMS6830 die temperature, in degrees celsius.", "{=f32}", analyzer.max_chiptemp.value().get::<degree_celsius>());
+                defmt_monitor::monitor!("AnalyzerDebug/ChipTemperature/high_val", desc = "Highest ADBMS6830 die temperature, in degrees celsius.", "{=f32}", analyzer.max_chiptemp.value().into_f32());
                 defmt_monitor::monitor!("AnalyzerDebug/ChipTemperature/high_chip", desc = "The chip `high_val` was measured from.", "{}", analyzer.max_chiptemp.chip());
 
                 for segment in SegmentId::iter() {
-                    defmt_monitor::monitor!(["AnalyzerDebug/SegmentDeltaVoltages/seg_{=u8}/", segment.as_u8()], desc = "Delta voltage stored for this segment, in volts.", "{=f32}", analyzer.segment_delta_volts[segment].get::<volt>());
+                    defmt_monitor::monitor!(["AnalyzerDebug/SegmentDeltaVoltages/seg_{=u8}/", segment.as_u8()], desc = "Delta voltage stored for this segment, in volts.", "{=f32}", analyzer.segment_delta_volts[segment].into_f32());
                 }
 
                 // Pack current and TS voltage, then each source that fed them. Published next to
                 // their inputs so a wrong number can be traced to the source that produced it
                 // rather than guessing which one won.
-                defmt_monitor::monitor!("AnalyzerDebug/Misc/pack_current", desc = "Pack current in amps, positive is discharge. The CAN-reported value if a node has sent one, otherwise the shunt. NaN if neither has a reading.", "{=f32}", analyzer.pack_current.map_or(f32::NAN, |current| current.as_amps()));
-                defmt_monitor::monitor!("AnalyzerDebug/Misc/ts_voltage", desc = "TS voltage in volts, as selected: the CAN-reported value if a node has sent one, otherwise the 2950's own divider. NaN if neither has a reading.", "{=f32}", analyzer.ts_voltage.map_or(f32::NAN, |voltage| voltage.get::<volt>()));
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/pack_current", desc = "Pack current in amps, positive is discharge. The CAN-reported value if a node has sent one, otherwise the shunt. NaN if neither has a reading.", "{=f32}", analyzer.pack_current.map_or(f32::NAN, |current| current.into_f32()));
+                defmt_monitor::monitor!("AnalyzerDebug/Misc/ts_voltage", desc = "TS voltage in volts, as selected: the CAN-reported value if a node has sent one, otherwise the 2950's own divider. NaN if neither has a reading.", "{=f32}", analyzer.ts_voltage.map_or(f32::NAN, |voltage| voltage.into_f32()));
 
                 // What the DTI or charger reported, before selection. Nothing clears these, so a
                 // node that has gone quiet leaves its last value here -- a steady number is not
                 // proof that anything is still sending.
-                defmt_monitor::monitor!("AnalyzerDebug/Reported/pack_current", desc = "Pack current as last reported over CAN by the DTI or the charger, in amps. NaN until a frame has arrived.", "{=f32}", REPORTED_DATA.lock(|reported| reported.pack_current.get()).map_or(f32::NAN, |current| current.as_amps()));
-                defmt_monitor::monitor!("AnalyzerDebug/Reported/ts_voltage", desc = "TS voltage as last reported over CAN by the DTI or the charger, in volts. NaN until a frame has arrived.", "{=f32}", REPORTED_DATA.lock(|reported| reported.ts_voltage.get()).map_or(f32::NAN, |voltage| voltage.get::<volt>()));
+                defmt_monitor::monitor!("AnalyzerDebug/Reported/pack_current", desc = "Pack current as last reported over CAN by the DTI or the charger, in amps. NaN until a frame has arrived.", "{=f32}", REPORTED_DATA.lock(|reported| reported.pack_current.get()).map_or(f32::NAN, |current| current.into_f32()));
+                defmt_monitor::monitor!("AnalyzerDebug/Reported/ts_voltage", desc = "TS voltage as last reported over CAN by the DTI or the charger, in volts. NaN until a frame has arrived.", "{=f32}", REPORTED_DATA.lock(|reported| reported.ts_voltage.get()).map_or(f32::NAN, |voltage| voltage.into_f32()));
 
                 // The 2950's own readings, for cross-checking the reported ones against the plate.
-                defmt_monitor::monitor!("AnalyzerDebug/Plate/ts_voltage", desc = "TS voltage off the 2950's own divider behind GPO2, in volts. NaN until the voltages group has been read.", "{=f32}", crate::hv_plate::cache().get_voltages().nice().try_partial_get(|nice| nice.data().ts_voltage.get::<volt>()).unwrap_or(f32::NAN));
-                defmt_monitor::monitor!("AnalyzerDebug/Plate/shunt_current", desc = "Pack current off the 2950's shunt, in amps, discharge-positive. NaN until the estimator has published.", "{=f32}", crate::hv_plate::soc_data().shunt_current.map_or(f32::NAN, |current| current.as_amps()));
+                defmt_monitor::monitor!("AnalyzerDebug/Plate/ts_voltage", desc = "TS voltage off the 2950's own divider behind GPO2, in volts. NaN until the voltages group has been read.", "{=f32}", crate::hv_plate::cache().get_voltages().nice().try_partial_get(|nice| nice.data().ts_voltage.into_f32()).unwrap_or(f32::NAN));
+                defmt_monitor::monitor!("AnalyzerDebug/Plate/shunt_current", desc = "Pack current off the 2950's shunt, in amps, discharge-positive. NaN until the estimator has published.", "{=f32}", crate::hv_plate::soc_data().shunt_current.map_or(f32::NAN, |current| current.into_f32()));
 
                 // OCV snapshot bookkeeping.
                 defmt_monitor::monitor!("AnalyzerDebug/Ocv/is_first_reading", desc = "Whether we are still waiting for the first plausible cell voltage to seed the OCV snapshot.", "{=bool}", analyzer.ocv_is_first_reading);

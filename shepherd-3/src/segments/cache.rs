@@ -464,13 +464,12 @@ pub mod redundant_aux {
     use super::{RegisterCache, RegisterCacheData, IndexByChip, StartupCell, RedundantAuxillaryA, RedundantAuxillaryB, RedundantAuxillaryC, RedundantAuxillaryD, UpdateError, RegisterCacheReadHandle};
     use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
-    use crate::units::Voltage;
-    use uom::si::{electric_potential::microvolt};
     use crate::segments::chips::gpios::{GpioId, IndexByGpio};
+    use units::Microvolts;
 
     /// "Nice" data for these groups. Doesn't contain any of the PEC metadata and such,
     /// so you should probably look at the Raw readings if interested in that.
-    pub type NiceData = IndexByChip<IndexByGpio<Voltage>>;
+    pub type NiceData = IndexByChip<IndexByGpio<Microvolts>>;
 
     /// Container for "nice" data.
     #[derive(Copy, Clone)]
@@ -563,19 +562,19 @@ pub mod redundant_aux {
         fn nice(a: RegisterCacheData<RedundantAuxillaryA>, b: RegisterCacheData<RedundantAuxillaryB>, c: RegisterCacheData<RedundantAuxillaryC>, d: RegisterCacheData<RedundantAuxillaryD>) -> Nice {
             let data: NiceData = IndexByChip::from_fn(|chip| {
                 IndexByGpio::from_fn(|gpio| match gpio {
-                    GpioId::Gpio1 => Voltage::new::<microvolt>(a.data().get(chip).data().r_g1v().as_microvolts() as f32),
-                    GpioId::Gpio2 => Voltage::new::<microvolt>(a.data().get(chip).data().r_g2v().as_microvolts() as f32),
-                    GpioId::Gpio3 => Voltage::new::<microvolt>(a.data().get(chip).data().r_g3v().as_microvolts() as f32),
+                    GpioId::Gpio1 => Microvolts::new(a.data().get(chip).data().r_g1v().as_microvolts() as f32),
+                    GpioId::Gpio2 => Microvolts::new(a.data().get(chip).data().r_g2v().as_microvolts() as f32),
+                    GpioId::Gpio3 => Microvolts::new(a.data().get(chip).data().r_g3v().as_microvolts() as f32),
 
-                    GpioId::Gpio4 => Voltage::new::<microvolt>(b.data().get(chip).data().r_g4v().as_microvolts() as f32),
-                    GpioId::Gpio5 => Voltage::new::<microvolt>(b.data().get(chip).data().r_g5v().as_microvolts() as f32),
-                    GpioId::Gpio6 => Voltage::new::<microvolt>(b.data().get(chip).data().r_g6v().as_microvolts() as f32),
+                    GpioId::Gpio4 => Microvolts::new(b.data().get(chip).data().r_g4v().as_microvolts() as f32),
+                    GpioId::Gpio5 => Microvolts::new(b.data().get(chip).data().r_g5v().as_microvolts() as f32),
+                    GpioId::Gpio6 => Microvolts::new(b.data().get(chip).data().r_g6v().as_microvolts() as f32),
 
-                    GpioId::Gpio7 => Voltage::new::<microvolt>(c.data().get(chip).data().r_g7v().as_microvolts() as f32),
-                    GpioId::Gpio8 => Voltage::new::<microvolt>(c.data().get(chip).data().r_g8v().as_microvolts() as f32),
-                    GpioId::Gpio9 => Voltage::new::<microvolt>(c.data().get(chip).data().r_g9v().as_microvolts() as f32),
+                    GpioId::Gpio7 => Microvolts::new(c.data().get(chip).data().r_g7v().as_microvolts() as f32),
+                    GpioId::Gpio8 => Microvolts::new(c.data().get(chip).data().r_g8v().as_microvolts() as f32),
+                    GpioId::Gpio9 => Microvolts::new(c.data().get(chip).data().r_g9v().as_microvolts() as f32),
 
-                    GpioId::Gpio10 => Voltage::new::<microvolt>(d.data().get(chip).data().r_g10v().as_microvolts() as f32),
+                    GpioId::Gpio10 => Microvolts::new(d.data().get(chip).data().r_g10v().as_microvolts() as f32),
                 })
             });
 
@@ -618,13 +617,12 @@ pub mod cell_voltages {
     use super::{RegisterCache, RegisterCacheData, IndexByChip, StartupCell, CellVoltagesA, CellVoltagesB, CellVoltagesC, CellVoltagesD, CellVoltagesE, UpdateError, RegisterCacheReadHandle};
     use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
-    use crate::units::Voltage;
-    use uom::si::{electric_potential::microvolt};
     use crate::segments::chips::cells::{IndexByCell, CellId};
+    use units::Microvolts;
 
     /// "Nice" data for these groups. Doesn't contain any of the PEC metadata and such,
     /// so you should probably look at the Raw readings if interested in that.
-    pub type NiceData = IndexByChip<IndexByCell<Voltage>>;
+    pub type NiceData = IndexByChip<IndexByCell<Microvolts>>;
 
     /// Container for "nice" data.
     #[derive(Copy, Clone)]
@@ -723,23 +721,23 @@ pub mod cell_voltages {
         fn nice(a: RegisterCacheData<CellVoltagesA>, b: RegisterCacheData<CellVoltagesB>, c: RegisterCacheData<CellVoltagesC>, d: RegisterCacheData<CellVoltagesD>, e: RegisterCacheData<CellVoltagesE>) -> Nice {
             let data: NiceData = IndexByChip::from_fn(|chip| {
                 IndexByCell::from_fn(|cell| match cell {
-                    CellId::Cell1 => Voltage::new::<microvolt>(a.data().get(chip).data().c1v().as_microvolts() as f32),
-                    CellId::Cell2 => Voltage::new::<microvolt>(a.data().get(chip).data().c2v().as_microvolts() as f32),
-                    CellId::Cell3 => Voltage::new::<microvolt>(a.data().get(chip).data().c3v().as_microvolts() as f32),
+                    CellId::Cell1 => Microvolts::new(a.data().get(chip).data().c1v().as_microvolts() as f32),
+                    CellId::Cell2 => Microvolts::new(a.data().get(chip).data().c2v().as_microvolts() as f32),
+                    CellId::Cell3 => Microvolts::new(a.data().get(chip).data().c3v().as_microvolts() as f32),
 
-                    CellId::Cell4 => Voltage::new::<microvolt>(b.data().get(chip).data().c4v().as_microvolts() as f32),
-                    CellId::Cell5 => Voltage::new::<microvolt>(b.data().get(chip).data().c5v().as_microvolts() as f32),
-                    CellId::Cell6 => Voltage::new::<microvolt>(b.data().get(chip).data().c6v().as_microvolts() as f32),
+                    CellId::Cell4 => Microvolts::new(b.data().get(chip).data().c4v().as_microvolts() as f32),
+                    CellId::Cell5 => Microvolts::new(b.data().get(chip).data().c5v().as_microvolts() as f32),
+                    CellId::Cell6 => Microvolts::new(b.data().get(chip).data().c6v().as_microvolts() as f32),
 
-                    CellId::Cell7 => Voltage::new::<microvolt>(c.data().get(chip).data().c7v().as_microvolts() as f32),
-                    CellId::Cell8 => Voltage::new::<microvolt>(c.data().get(chip).data().c8v().as_microvolts() as f32),
-                    CellId::Cell9 => Voltage::new::<microvolt>(c.data().get(chip).data().c9v().as_microvolts() as f32),
+                    CellId::Cell7 => Microvolts::new(c.data().get(chip).data().c7v().as_microvolts() as f32),
+                    CellId::Cell8 => Microvolts::new(c.data().get(chip).data().c8v().as_microvolts() as f32),
+                    CellId::Cell9 => Microvolts::new(c.data().get(chip).data().c9v().as_microvolts() as f32),
 
-                    CellId::Cell10 => Voltage::new::<microvolt>(d.data().get(chip).data().c10v().as_microvolts() as f32),
-                    CellId::Cell11 => Voltage::new::<microvolt>(d.data().get(chip).data().c11v().as_microvolts() as f32),
-                    CellId::Cell12 => Voltage::new::<microvolt>(d.data().get(chip).data().c12v().as_microvolts() as f32),
+                    CellId::Cell10 => Microvolts::new(d.data().get(chip).data().c10v().as_microvolts() as f32),
+                    CellId::Cell11 => Microvolts::new(d.data().get(chip).data().c11v().as_microvolts() as f32),
+                    CellId::Cell12 => Microvolts::new(d.data().get(chip).data().c12v().as_microvolts() as f32),
 
-                    CellId::Cell13 => Voltage::new::<microvolt>(e.data().get(chip).data().c13v().as_microvolts() as f32),
+                    CellId::Cell13 => Microvolts::new(e.data().get(chip).data().c13v().as_microvolts() as f32),
                 })
             });
 
@@ -780,13 +778,12 @@ pub mod average_cell_voltages {
     use super::{RegisterCache, RegisterCacheData, IndexByChip, StartupCell, AverageCellVoltagesA, AverageCellVoltagesB, AverageCellVoltagesC, AverageCellVoltagesD, AverageCellVoltagesE, UpdateError, RegisterCacheReadHandle};
     use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
-    use crate::units::Voltage;
-    use uom::si::{electric_potential::microvolt};
     use crate::segments::chips::cells::{IndexByCell, CellId};
+    use units::Microvolts;
 
     /// "Nice" data for these groups. Doesn't contain any of the PEC metadata and such,
     /// so you should probably look at the Raw readings if interested in that.
-    pub type NiceData = IndexByChip<IndexByCell<Voltage>>;
+    pub type NiceData = IndexByChip<IndexByCell<Microvolts>>;
 
     /// Container for "nice" data.
     #[derive(Copy, Clone)]
@@ -885,23 +882,23 @@ pub mod average_cell_voltages {
         fn nice(a: RegisterCacheData<AverageCellVoltagesA>, b: RegisterCacheData<AverageCellVoltagesB>, c: RegisterCacheData<AverageCellVoltagesC>, d: RegisterCacheData<AverageCellVoltagesD>, e: RegisterCacheData<AverageCellVoltagesE>) -> Nice {
             let data: NiceData = IndexByChip::from_fn(|chip| {
                 IndexByCell::from_fn(|cell| match cell {
-                    CellId::Cell1 => Voltage::new::<microvolt>(a.data().get(chip).data().ac1v().as_microvolts() as f32),
-                    CellId::Cell2 => Voltage::new::<microvolt>(a.data().get(chip).data().ac2v().as_microvolts() as f32),
-                    CellId::Cell3 => Voltage::new::<microvolt>(a.data().get(chip).data().ac3v().as_microvolts() as f32),
+                    CellId::Cell1 => Microvolts::new(a.data().get(chip).data().ac1v().as_microvolts() as f32),
+                    CellId::Cell2 => Microvolts::new(a.data().get(chip).data().ac2v().as_microvolts() as f32),
+                    CellId::Cell3 => Microvolts::new(a.data().get(chip).data().ac3v().as_microvolts() as f32),
 
-                    CellId::Cell4 => Voltage::new::<microvolt>(b.data().get(chip).data().ac4v().as_microvolts() as f32),
-                    CellId::Cell5 => Voltage::new::<microvolt>(b.data().get(chip).data().ac5v().as_microvolts() as f32),
-                    CellId::Cell6 => Voltage::new::<microvolt>(b.data().get(chip).data().ac6v().as_microvolts() as f32),
+                    CellId::Cell4 => Microvolts::new(b.data().get(chip).data().ac4v().as_microvolts() as f32),
+                    CellId::Cell5 => Microvolts::new(b.data().get(chip).data().ac5v().as_microvolts() as f32),
+                    CellId::Cell6 => Microvolts::new(b.data().get(chip).data().ac6v().as_microvolts() as f32),
 
-                    CellId::Cell7 => Voltage::new::<microvolt>(c.data().get(chip).data().ac7v().as_microvolts() as f32),
-                    CellId::Cell8 => Voltage::new::<microvolt>(c.data().get(chip).data().ac8v().as_microvolts() as f32),
-                    CellId::Cell9 => Voltage::new::<microvolt>(c.data().get(chip).data().ac9v().as_microvolts() as f32),
+                    CellId::Cell7 => Microvolts::new(c.data().get(chip).data().ac7v().as_microvolts() as f32),
+                    CellId::Cell8 => Microvolts::new(c.data().get(chip).data().ac8v().as_microvolts() as f32),
+                    CellId::Cell9 => Microvolts::new(c.data().get(chip).data().ac9v().as_microvolts() as f32),
 
-                    CellId::Cell10 => Voltage::new::<microvolt>(d.data().get(chip).data().ac10v().as_microvolts() as f32),
-                    CellId::Cell11 => Voltage::new::<microvolt>(d.data().get(chip).data().ac11v().as_microvolts() as f32),
-                    CellId::Cell12 => Voltage::new::<microvolt>(d.data().get(chip).data().ac12v().as_microvolts() as f32),
+                    CellId::Cell10 => Microvolts::new(d.data().get(chip).data().ac10v().as_microvolts() as f32),
+                    CellId::Cell11 => Microvolts::new(d.data().get(chip).data().ac11v().as_microvolts() as f32),
+                    CellId::Cell12 => Microvolts::new(d.data().get(chip).data().ac12v().as_microvolts() as f32),
 
-                    CellId::Cell13 => Voltage::new::<microvolt>(e.data().get(chip).data().ac13v().as_microvolts() as f32),
+                    CellId::Cell13 => Microvolts::new(e.data().get(chip).data().ac13v().as_microvolts() as f32),
                 })
             });
 
@@ -942,13 +939,12 @@ pub mod filtered_cell_voltages {
     use super::{RegisterCache, RegisterCacheData, IndexByChip, StartupCell, FilteredCellVoltagesA, FilteredCellVoltagesB, FilteredCellVoltagesC, FilteredCellVoltagesD, FilteredCellVoltagesE, UpdateError, RegisterCacheReadHandle};
     use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
-    use crate::units::Voltage;
-    use uom::si::{electric_potential::microvolt};
     use crate::segments::chips::cells::{IndexByCell, CellId};
+    use units::Microvolts;
 
     /// "Nice" data for these groups. Doesn't contain any of the PEC metadata and such,
     /// so you should probably look at the Raw readings if interested in that.
-    pub type NiceData = IndexByChip<IndexByCell<Voltage>>;
+    pub type NiceData = IndexByChip<IndexByCell<Microvolts>>;
 
     /// Container for "nice" data.
     #[derive(Copy, Clone)]
@@ -1047,23 +1043,23 @@ pub mod filtered_cell_voltages {
         fn nice(a: RegisterCacheData<FilteredCellVoltagesA>, b: RegisterCacheData<FilteredCellVoltagesB>, c: RegisterCacheData<FilteredCellVoltagesC>, d: RegisterCacheData<FilteredCellVoltagesD>, e: RegisterCacheData<FilteredCellVoltagesE>) -> Nice {
             let data: NiceData = IndexByChip::from_fn(|chip| {
                 IndexByCell::from_fn(|cell| match cell {
-                    CellId::Cell1 => Voltage::new::<microvolt>(a.data().get(chip).data().fc1v().as_microvolts() as f32),
-                    CellId::Cell2 => Voltage::new::<microvolt>(a.data().get(chip).data().fc2v().as_microvolts() as f32),
-                    CellId::Cell3 => Voltage::new::<microvolt>(a.data().get(chip).data().fc3v().as_microvolts() as f32),
+                    CellId::Cell1 => Microvolts::new(a.data().get(chip).data().fc1v().as_microvolts() as f32),
+                    CellId::Cell2 => Microvolts::new(a.data().get(chip).data().fc2v().as_microvolts() as f32),
+                    CellId::Cell3 => Microvolts::new(a.data().get(chip).data().fc3v().as_microvolts() as f32),
 
-                    CellId::Cell4 => Voltage::new::<microvolt>(b.data().get(chip).data().fc4v().as_microvolts() as f32),
-                    CellId::Cell5 => Voltage::new::<microvolt>(b.data().get(chip).data().fc5v().as_microvolts() as f32),
-                    CellId::Cell6 => Voltage::new::<microvolt>(b.data().get(chip).data().fc6v().as_microvolts() as f32),
+                    CellId::Cell4 => Microvolts::new(b.data().get(chip).data().fc4v().as_microvolts() as f32),
+                    CellId::Cell5 => Microvolts::new(b.data().get(chip).data().fc5v().as_microvolts() as f32),
+                    CellId::Cell6 => Microvolts::new(b.data().get(chip).data().fc6v().as_microvolts() as f32),
 
-                    CellId::Cell7 => Voltage::new::<microvolt>(c.data().get(chip).data().fc7v().as_microvolts() as f32),
-                    CellId::Cell8 => Voltage::new::<microvolt>(c.data().get(chip).data().fc8v().as_microvolts() as f32),
-                    CellId::Cell9 => Voltage::new::<microvolt>(c.data().get(chip).data().fc9v().as_microvolts() as f32),
+                    CellId::Cell7 => Microvolts::new(c.data().get(chip).data().fc7v().as_microvolts() as f32),
+                    CellId::Cell8 => Microvolts::new(c.data().get(chip).data().fc8v().as_microvolts() as f32),
+                    CellId::Cell9 => Microvolts::new(c.data().get(chip).data().fc9v().as_microvolts() as f32),
 
-                    CellId::Cell10 => Voltage::new::<microvolt>(d.data().get(chip).data().fc10v().as_microvolts() as f32),
-                    CellId::Cell11 => Voltage::new::<microvolt>(d.data().get(chip).data().fc11v().as_microvolts() as f32),
-                    CellId::Cell12 => Voltage::new::<microvolt>(d.data().get(chip).data().fc12v().as_microvolts() as f32),
+                    CellId::Cell10 => Microvolts::new(d.data().get(chip).data().fc10v().as_microvolts() as f32),
+                    CellId::Cell11 => Microvolts::new(d.data().get(chip).data().fc11v().as_microvolts() as f32),
+                    CellId::Cell12 => Microvolts::new(d.data().get(chip).data().fc12v().as_microvolts() as f32),
 
-                    CellId::Cell13 => Voltage::new::<microvolt>(e.data().get(chip).data().fc13v().as_microvolts() as f32),
+                    CellId::Cell13 => Microvolts::new(e.data().get(chip).data().fc13v().as_microvolts() as f32),
                 })
             });
 
@@ -1104,13 +1100,12 @@ pub mod s_voltages {
     use super::{RegisterCache, RegisterCacheData, IndexByChip, StartupCell, SVoltagesA, SVoltagesB, SVoltagesC, SVoltagesD, SVoltagesE, UpdateError, RegisterCacheReadHandle};
     use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
-    use crate::units::Voltage;
-    use uom::si::{electric_potential::microvolt};
     use crate::segments::chips::cells::{IndexByCell, CellId};
+    use units::Microvolts;
 
     /// "Nice" data for these groups. Doesn't contain any of the PEC metadata and such,
     /// so you should probably look at the Raw readings if interested in that.
-    pub type NiceData = IndexByChip<IndexByCell<Voltage>>;
+    pub type NiceData = IndexByChip<IndexByCell<Microvolts>>;
 
     /// Container for "nice" data.
     #[derive(Copy, Clone)]
@@ -1209,23 +1204,23 @@ pub mod s_voltages {
         fn nice(a: RegisterCacheData<SVoltagesA>, b: RegisterCacheData<SVoltagesB>, c: RegisterCacheData<SVoltagesC>, d: RegisterCacheData<SVoltagesD>, e: RegisterCacheData<SVoltagesE>) -> Nice {
             let data: NiceData = IndexByChip::from_fn(|chip| {
                 IndexByCell::from_fn(|cell| match cell {
-                    CellId::Cell1 => Voltage::new::<microvolt>(a.data().get(chip).data().s1v().as_microvolts() as f32),
-                    CellId::Cell2 => Voltage::new::<microvolt>(a.data().get(chip).data().s2v().as_microvolts() as f32),
-                    CellId::Cell3 => Voltage::new::<microvolt>(a.data().get(chip).data().s3v().as_microvolts() as f32),
+                    CellId::Cell1 => Microvolts::new(a.data().get(chip).data().s1v().as_microvolts() as f32),
+                    CellId::Cell2 => Microvolts::new(a.data().get(chip).data().s2v().as_microvolts() as f32),
+                    CellId::Cell3 => Microvolts::new(a.data().get(chip).data().s3v().as_microvolts() as f32),
 
-                    CellId::Cell4 => Voltage::new::<microvolt>(b.data().get(chip).data().s4v().as_microvolts() as f32),
-                    CellId::Cell5 => Voltage::new::<microvolt>(b.data().get(chip).data().s5v().as_microvolts() as f32),
-                    CellId::Cell6 => Voltage::new::<microvolt>(b.data().get(chip).data().s6v().as_microvolts() as f32),
+                    CellId::Cell4 => Microvolts::new(b.data().get(chip).data().s4v().as_microvolts() as f32),
+                    CellId::Cell5 => Microvolts::new(b.data().get(chip).data().s5v().as_microvolts() as f32),
+                    CellId::Cell6 => Microvolts::new(b.data().get(chip).data().s6v().as_microvolts() as f32),
 
-                    CellId::Cell7 => Voltage::new::<microvolt>(c.data().get(chip).data().s7v().as_microvolts() as f32),
-                    CellId::Cell8 => Voltage::new::<microvolt>(c.data().get(chip).data().s8v().as_microvolts() as f32),
-                    CellId::Cell9 => Voltage::new::<microvolt>(c.data().get(chip).data().s9v().as_microvolts() as f32),
+                    CellId::Cell7 => Microvolts::new(c.data().get(chip).data().s7v().as_microvolts() as f32),
+                    CellId::Cell8 => Microvolts::new(c.data().get(chip).data().s8v().as_microvolts() as f32),
+                    CellId::Cell9 => Microvolts::new(c.data().get(chip).data().s9v().as_microvolts() as f32),
 
-                    CellId::Cell10 => Voltage::new::<microvolt>(d.data().get(chip).data().s10v().as_microvolts() as f32),
-                    CellId::Cell11 => Voltage::new::<microvolt>(d.data().get(chip).data().s11v().as_microvolts() as f32),
-                    CellId::Cell12 => Voltage::new::<microvolt>(d.data().get(chip).data().s12v().as_microvolts() as f32),
+                    CellId::Cell10 => Microvolts::new(d.data().get(chip).data().s10v().as_microvolts() as f32),
+                    CellId::Cell11 => Microvolts::new(d.data().get(chip).data().s11v().as_microvolts() as f32),
+                    CellId::Cell12 => Microvolts::new(d.data().get(chip).data().s12v().as_microvolts() as f32),
 
-                    CellId::Cell13 => Voltage::new::<microvolt>(e.data().get(chip).data().s13v().as_microvolts() as f32),
+                    CellId::Cell13 => Microvolts::new(e.data().get(chip).data().s13v().as_microvolts() as f32),
                 })
             });
 
@@ -1906,9 +1901,8 @@ pub mod aux {
     use super::{RegisterCache, RegisterCacheData, IndexByChip, StartupCell, AuxillaryA, AuxillaryB, AuxillaryC, AuxillaryD, UpdateError, RegisterCacheReadHandle};
     use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
-    use crate::units::Voltage;
-    use uom::si::{electric_potential::microvolt};
     use crate::segments::chips::gpios::{IndexByGpio, GpioId};
+    use units::Microvolts;
 
     /// "Nice" data for these groups. Doesn't contain any of the PEC metadata and such,
     /// so you should probably look at the Raw readings if interested in that.
@@ -1918,11 +1912,11 @@ pub mod aux {
     #[derive(Copy, Clone)]
     pub struct NiceDataChip {
         /// GPIO voltages.
-        pub gpio_voltages: IndexByGpio<Voltage>,
+        pub gpio_voltages: IndexByGpio<Microvolts>,
         /// VMV voltage result.
-        pub vmv: Voltage,
+        pub vmv: Microvolts,
         /// VPV voltage result.
-        pub vpv: Voltage,
+        pub vpv: Microvolts,
     }
 
     /// Container for "nice" data.
@@ -2016,22 +2010,22 @@ pub mod aux {
         fn nice(a: RegisterCacheData<AuxillaryA>, b: RegisterCacheData<AuxillaryB>, c: RegisterCacheData<AuxillaryC>, d: RegisterCacheData<AuxillaryD>) -> Nice {
             let data: NiceData = IndexByChip::from_fn(|chip| NiceDataChip {
                 gpio_voltages: IndexByGpio::from_fn(|gpio| match gpio {
-                    GpioId::Gpio1 => Voltage::new::<microvolt>(a.data().get(chip).data().g1v().as_microvolts() as f32),
-                    GpioId::Gpio2 => Voltage::new::<microvolt>(a.data().get(chip).data().g2v().as_microvolts() as f32),
-                    GpioId::Gpio3 => Voltage::new::<microvolt>(a.data().get(chip).data().g3v().as_microvolts() as f32),
+                    GpioId::Gpio1 => Microvolts::new(a.data().get(chip).data().g1v().as_microvolts() as f32),
+                    GpioId::Gpio2 => Microvolts::new(a.data().get(chip).data().g2v().as_microvolts() as f32),
+                    GpioId::Gpio3 => Microvolts::new(a.data().get(chip).data().g3v().as_microvolts() as f32),
 
-                    GpioId::Gpio4 => Voltage::new::<microvolt>(b.data().get(chip).data().g4v().as_microvolts() as f32),
-                    GpioId::Gpio5 => Voltage::new::<microvolt>(b.data().get(chip).data().g5v().as_microvolts() as f32),
-                    GpioId::Gpio6 => Voltage::new::<microvolt>(b.data().get(chip).data().g6v().as_microvolts() as f32),
+                    GpioId::Gpio4 => Microvolts::new(b.data().get(chip).data().g4v().as_microvolts() as f32),
+                    GpioId::Gpio5 => Microvolts::new(b.data().get(chip).data().g5v().as_microvolts() as f32),
+                    GpioId::Gpio6 => Microvolts::new(b.data().get(chip).data().g6v().as_microvolts() as f32),
 
-                    GpioId::Gpio7 => Voltage::new::<microvolt>(c.data().get(chip).data().g7v().as_microvolts() as f32),
-                    GpioId::Gpio8 => Voltage::new::<microvolt>(c.data().get(chip).data().g8v().as_microvolts() as f32),
-                    GpioId::Gpio9 => Voltage::new::<microvolt>(c.data().get(chip).data().g9v().as_microvolts() as f32),
+                    GpioId::Gpio7 => Microvolts::new(c.data().get(chip).data().g7v().as_microvolts() as f32),
+                    GpioId::Gpio8 => Microvolts::new(c.data().get(chip).data().g8v().as_microvolts() as f32),
+                    GpioId::Gpio9 => Microvolts::new(c.data().get(chip).data().g9v().as_microvolts() as f32),
 
-                    GpioId::Gpio10 => Voltage::new::<microvolt>(d.data().get(chip).data().g10v().as_microvolts() as f32),
+                    GpioId::Gpio10 => Microvolts::new(d.data().get(chip).data().g10v().as_microvolts() as f32),
                 }),
-                vmv: Voltage::new::<microvolt>(d.data().get(chip).data().vmv().as_microvolts() as f32),
-                vpv: Voltage::new::<microvolt>(d.data().get(chip).data().vpv().as_microvolts() as f32),
+                vmv: Microvolts::new(d.data().get(chip).data().vmv().as_microvolts() as f32),
+                vpv: Microvolts::new(d.data().get(chip).data().vpv().as_microvolts() as f32),
             });
 
             Nice {
@@ -2073,8 +2067,7 @@ pub mod status_a {
     use super::{RegisterCache, RegisterCacheData, IndexByChip, StartupCell, StatusA, UpdateError, RegisterCacheReadHandle};
     use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
-    use crate::units::{Voltage, Temperature, microcelcius};
-    use uom::si::{electric_potential::microvolt};
+    use units::{Microvolts, Microcelsius};
 
     /// "Nice" data for this group. Doesn't contain any of the PEC metadata and such,
     /// so you should probably look at the Raw readings if interested in that.
@@ -2084,9 +2077,9 @@ pub mod status_a {
     #[derive(Copy, Clone)]
     pub struct NiceDataChip {
         /// Second reference voltage.
-        pub vref2: Voltage,
+        pub vref2: Microvolts,
         /// Internal die temperature.
-        pub itmp: Temperature,
+        pub itmp: Microcelsius,
     }
 
     /// Container for "nice" data.
@@ -2159,8 +2152,8 @@ pub mod status_a {
         /// Converts register readings into NiceData.
         fn nice(stata: RegisterCacheData<StatusA>) -> Nice {
             let data: NiceData = IndexByChip::from_fn(|chip| NiceDataChip {
-                vref2: Voltage::new::<microvolt>(stata.data().get(chip).data().vref2().as_microvolts() as f32),
-                itmp: Temperature::new::<microcelcius>(stata.data().get(chip).data().itmp().as_microcelsius() as f32),
+                vref2: Microvolts::new(stata.data().get(chip).data().vref2().as_microvolts() as f32),
+                itmp: Microcelsius::new(stata.data().get(chip).data().itmp().as_microcelsius() as f32),
             });
 
             Nice { data, oldest_read: stata.last_sucessful_read() }
@@ -2199,8 +2192,7 @@ pub mod status_b {
     use super::{RegisterCache, RegisterCacheData, IndexByChip, StartupCell, StatusB, UpdateError, RegisterCacheReadHandle};
     use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
-    use crate::units::{Voltage};
-    use uom::si::{electric_potential::microvolt};
+    use units::Microvolts;
 
     /// "Nice" data for this group. Doesn't contain any of the PEC metadata and such,
     /// so you should probably look at the Raw readings if interested in that.
@@ -2210,11 +2202,11 @@ pub mod status_b {
     #[derive(Copy, Clone)]
     pub struct NiceDataChip {
         /// Digital power supply voltage.
-        pub vd: Voltage,
+        pub vd: Microvolts,
         /// Analog power supply voltage.
-        pub va: Voltage,
+        pub va: Microvolts,
         /// VREF2 voltage across resistor.
-        pub vres: Voltage,
+        pub vres: Microvolts,
     }
 
     /// Container for "nice" data.
@@ -2287,9 +2279,9 @@ pub mod status_b {
         /// Converts register readings into NiceData.
         fn nice(statb: RegisterCacheData<StatusB>) -> Nice {
             let data: NiceData = IndexByChip::from_fn(|chip| NiceDataChip {
-                vd: Voltage::new::<microvolt>(statb.data().get(chip).data().vd().as_microvolts() as f32),
-                va: Voltage::new::<microvolt>(statb.data().get(chip).data().va().as_microvolts() as f32),
-                vres: Voltage::new::<microvolt>(statb.data().get(chip).data().vres().as_microvolts() as f32),
+                vd: Microvolts::new(statb.data().get(chip).data().vd().as_microvolts() as f32),
+                va: Microvolts::new(statb.data().get(chip).data().va().as_microvolts() as f32),
+                vres: Microvolts::new(statb.data().get(chip).data().vres().as_microvolts() as f32),
             });
 
             Nice { data, oldest_read: statb.last_sucessful_read() }

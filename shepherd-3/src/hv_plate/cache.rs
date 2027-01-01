@@ -16,7 +16,7 @@ use adbms2950::chip::registers::{
 };
 use adbms2950::line::Error;
 use crate::helpers::startup_cell::{StartupCell, UnwriteableStartupCell};
-
+use units::*;
 use super::core::alias;
 
 /// Cache to hold read data.
@@ -115,19 +115,17 @@ impl CacheData {
 
 /// Pack current and BATT voltage, read coherently inside one SNAP window.
 pub mod current_voltage {
-    use super::{RegisterCache, RegisterCacheData, StartupCell, CurrentAndBatteryVoltage, UpdateError, RegisterCacheReadHandle};
-    use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
     use crate::hv_plate::board;
-    use crate::units::{Current, Voltage};
+    use super::*;
 
     /// The raw readings with the board's shunt resistance and divider applied.
     #[derive(Copy, Clone)]
     pub struct NiceData {
         /// Current through the shunt. Positive is into the pack.
-        pub pack_current: Current,
+        pub pack_current: Amps,
         /// BATT-side voltage, after the 3.6 MOhm / 9.1 kOhm divider.
-        pub batt_voltage: Voltage,
+        pub batt_voltage: Volts,
     }
 
     /// Container for "nice" data.
@@ -200,8 +198,8 @@ pub mod current_voltage {
         /// Converts register readings into NiceData.
         fn nice(ivb1: RegisterCacheData<CurrentAndBatteryVoltage>) -> Nice {
             let data = NiceData {
-                pack_current: board::pack_current(ivb1.data().i1().as_microvolts()),
-                batt_voltage: board::batt_voltage(ivb1.data().vb1().as_microvolts()),
+                pack_current: board::pack_current(Microvolts::new(ivb1.data().i1().as_microvolts() as f32)).into_amps(),
+                batt_voltage: board::batt_voltage(Microvolts::new(ivb1.data().vb1().as_microvolts() as f32)),
             };
 
             Nice { data, oldest_read: ivb1.last_successful_read() }
@@ -238,6 +236,7 @@ pub mod accumulated {
     use super::{RegisterCache, RegisterCacheData, StartupCell, AccumulatedCurrentAndBatteryVoltage, UpdateError, RegisterCacheReadHandle};
     use super::alias;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
+    use super::*;
 
     /// The accumulator registers, as raw sums.
     ///
@@ -247,9 +246,9 @@ pub mod accumulated {
     #[derive(Copy, Clone)]
     pub struct NiceData {
         /// Summed shunt voltage, in microvolts.
-        pub current_sum_microvolts: i32,
+        pub current_sum_microvolts: Microvolts,
         /// Summed BATT-tap voltage, in microvolts.
-        pub batt_sum_microvolts: i32,
+        pub batt_sum_microvolts: Microvolts,
     }
 
     /// Container for "nice" data.
@@ -322,8 +321,8 @@ pub mod accumulated {
         /// Converts register readings into NiceData.
         fn nice(ivb1acc: RegisterCacheData<AccumulatedCurrentAndBatteryVoltage>) -> Nice {
             let data = NiceData {
-                current_sum_microvolts: ivb1acc.data().i1acc().as_microvolts(),
-                batt_sum_microvolts: ivb1acc.data().vb1acc().as_microvolts(),
+                current_sum_microvolts: Microvolts::new(ivb1acc.data().i1acc().as_microvolts() as f32),
+                batt_sum_microvolts: Microvolts::new(ivb1acc.data().vb1acc().as_microvolts() as f32),
             };
 
             Nice { data, oldest_read: ivb1acc.last_successful_read() }
@@ -486,19 +485,17 @@ pub mod flag {
 
 /// The V1ADC voltage channels this board actually uses: TS voltage and the shunt thermistor.
 pub mod voltages {
-    use super::{RegisterCache, RegisterCacheData, StartupCell, Voltages1A, Voltages1C, UpdateError, RegisterCacheReadHandle};
-    use super::alias;
+    use super::*;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
     use crate::hv_plate::board;
-    use crate::units::{Temperature, Voltage};
 
     /// TS voltage and shunt temperature, with the board networks applied.
     #[derive(Copy, Clone)]
     pub struct NiceData {
         /// Tractive-system voltage, from channel V2 after the 3.6 MOhm / 4.53 kOhm divider.
-        pub ts_voltage: Voltage,
+        pub ts_voltage: Volts,
         /// Shunt temperature, from the thermistor on channel V7.
-        pub shunt_temperature: Temperature,
+        pub shunt_temperature: Celsius,
     }
 
     /// Container for "nice" data.
@@ -576,8 +573,8 @@ pub mod voltages {
         /// Converts register readings into NiceData.
         fn nice(v1a: RegisterCacheData<Voltages1A>, v1c: RegisterCacheData<Voltages1C>) -> Nice {
             let data = NiceData {
-                ts_voltage: board::ts_voltage(v1a.data().v2a().as_microvolts()),
-                shunt_temperature: board::shunt_temperature(v1c.data().v7a().as_microvolts()),
+                ts_voltage: board::ts_voltage(Microvolts::new(v1a.data().v2a().as_microvolts() as f32)),
+                shunt_temperature: board::shunt_temperature(Microvolts::new(v1c.data().v7a().as_microvolts() as f32)),
             };
 
             Nice {
@@ -616,31 +613,28 @@ pub mod voltages {
 
 /// The AUX ADC rails and on-chip temperature sensors.
 pub mod aux {
-    use super::{RegisterCache, RegisterCacheData, StartupCell, AuxA, AuxB, AuxC, UpdateError, RegisterCacheReadHandle};
-    use super::alias;
+    use super::*;
     use crate::helpers::startup_cell::UnwriteableStartupCell;
-    use crate::units::{Temperature, Voltage, millicelcius};
-    use uom::si::electric_potential::microvolt;
 
     /// The chip's internal rails and temperatures.
     #[derive(Copy, Clone)]
     pub struct NiceData {
         /// The 1.25 V reference, which the TS divider and shunt thermistor both depend on.
-        pub vref1p25: Voltage,
+        pub vref1p25: Microvolts,
         /// Regulator output.
-        pub vreg: Voltage,
+        pub vreg: Microvolts,
         /// Supply.
-        pub vdd: Voltage,
+        pub vdd: Microvolts,
         /// Digital rail.
-        pub vdig: Voltage,
+        pub vdig: Microvolts,
         /// Exposed-pad voltage.
-        pub epad: Voltage,
+        pub epad: Microvolts,
         /// Divided reference.
-        pub vdiv: Voltage,
+        pub vdiv: Microvolts,
         /// Die temperature (`TMP1`). Not the shunt temperature -- see `voltages::NiceData`.
-        pub die_temperature: Temperature,
+        pub die_temperature: Millicelsius,
         /// Second on-chip temperature sensor (`TMP2`).
-        pub secondary_temperature: Temperature,
+        pub secondary_temperature: Millicelsius,
         /// Oscillator counter. Outside 0x34..=0x47 the chip asserts `OSCFLT`.
         pub osccnt: u8,
     }
@@ -729,14 +723,14 @@ pub mod aux {
         /// Converts register readings into NiceData.
         fn nice(a: RegisterCacheData<AuxA>, b: RegisterCacheData<AuxB>, c: RegisterCacheData<AuxC>) -> Nice {
             let data = NiceData {
-                vref1p25: Voltage::new::<microvolt>(a.data().vref1p25().as_microvolts() as f32),
-                vreg: Voltage::new::<microvolt>(a.data().vreg().as_microvolts() as f32),
-                vdd: Voltage::new::<microvolt>(b.data().vdd().as_microvolts() as f32),
-                vdig: Voltage::new::<microvolt>(b.data().vdig().as_microvolts() as f32),
-                epad: Voltage::new::<microvolt>(b.data().epad().as_microvolts() as f32),
-                vdiv: Voltage::new::<microvolt>(c.data().vdiv().as_microvolts() as f32),
-                die_temperature: Temperature::new::<millicelcius>(a.data().tmp1().as_millicelsius() as f32),
-                secondary_temperature: Temperature::new::<millicelcius>(c.data().tmp2().as_millicelsius() as f32),
+                vref1p25: Microvolts::new(a.data().vref1p25().as_microvolts() as f32),
+                vreg: Microvolts::new(a.data().vreg().as_microvolts() as f32),
+                vdd: Microvolts::new(b.data().vdd().as_microvolts() as f32),
+                vdig: Microvolts::new(b.data().vdig().as_microvolts() as f32),
+                epad: Microvolts::new(b.data().epad().as_microvolts() as f32),
+                vdiv: Microvolts::new(c.data().vdiv().as_microvolts() as f32),
+                die_temperature: Millicelsius::new(a.data().tmp1().as_millicelsius() as f32),
+                secondary_temperature: Millicelsius::new(c.data().tmp2().as_millicelsius() as f32),
                 osccnt: c.data().osccnt(),
             };
 

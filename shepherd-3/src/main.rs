@@ -1,6 +1,5 @@
 #![no_std]
 #![no_main]
-#[macro_use]
 extern crate uom;
 
 use defmt::info;
@@ -14,7 +13,6 @@ pub mod segments;
 pub mod hv_plate;
 pub mod can;
 pub mod clocks;
-pub mod units;
 pub mod broadcast;
 pub mod job_diagnostics;
 pub mod debug;

@@ -11,7 +11,7 @@ use embassy_stm32::timer::low_level::CountingMode;
 use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
 use embassy_stm32::timer::Channel;
 use embassy_time::{Duration, Timer};
-use uom::si::thermodynamic_temperature::degree_celsius;
+use units::*;
 
 use crate::can::types::FanDutyCyclePercentage;
 use crate::helpers::deadline::Deadline;
@@ -45,12 +45,12 @@ const MIN_DUTY_PERCENT: u8 = 20;
 /// Map the pack's highest cell temperature (deg C) to a fan duty (percent).
 /// Thresholds match the C code: <=30 -> min, <=50 -> 50, <=60 -> 75, else 100.
 /// A NaN reading fails every comparison and falls through to 100, so a bad temperature reading gives full cooling.
-pub fn thermal_duty_percent(max_temp_c: f32) -> u8 {
-    if max_temp_c <= 30.0 {
+pub fn thermal_duty_percent(max_temp_c: Celsius) -> u8 {
+    if max_temp_c <= 30.0.celsius() {
         MIN_DUTY_PERCENT
-    } else if max_temp_c <= 50.0 {
+    } else if max_temp_c <= 50.0.celsius() {
         50
-    } else if max_temp_c <= 60.0 {
+    } else if max_temp_c <= 60.0.celsius() {
         75
     } else {
         100
@@ -59,19 +59,19 @@ pub fn thermal_duty_percent(max_temp_c: f32) -> u8 {
 
 /// Final fan duty (percent): the larger of the thermal-table duty and the latest duty Calypso requested over CAN (ShepherdBmsFanPercent, 0x500)
 /// Calypso can only ask for more cooling, never less.
-pub fn fan_duty_percent(max_temp_c: f32) -> u8 {
+pub fn fan_duty_percent(max_temp_c: Celsius) -> u8 {
     thermal_duty_percent(max_temp_c).max(calypso_request_percent())
 }
 
 /// Pack's highest cell temp in deg C, from the analyzer's `max_temp`.
 /// Returns NaN (which `thermal_duty_percent` treats as full cooling) when there is no usable reading
-fn max_cell_temp_c() -> f32 {
+fn max_cell_temp_c() -> Celsius {
     let Some(holder) = pack::analyzer::analyzer().try_get() else {
-        return f32::NAN;
+        return Celsius::NAN;
     };
 
-    let temp = holder.data.max_temp.value().get::<degree_celsius>();
-    if temp <= f32::MIN { f32::NAN } else { temp }
+    let temp = holder.data.max_temp.value();
+    if temp <= Celsius::MIN { Celsius::NAN } else { temp }
 }
 
 /// Drives the battery box fans (PWM0, TIM3_CH2).
