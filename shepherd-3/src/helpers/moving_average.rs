@@ -14,7 +14,9 @@ pub struct MovingAverage<T, const N: usize> {
 
 impl<T: Averageable, const N: usize> MovingAverage<T, N> {
     /// Creates a new empty [MovingAverage].
-    pub const fn new() -> Self { Self { samples: HistoryBuf::new(), average: None } }
+    pub const fn new() -> Self {
+        Self { samples: HistoryBuf::new(), average: None }
+    }
 
     /// Adds `sample` to the moving average. If the window is full, this will replace the oldest sample.
     ///
@@ -23,7 +25,7 @@ impl<T: Averageable, const N: usize> MovingAverage<T, N> {
     ///
     /// ### Returns
     /// The new average, including `sample`.
-    /// 
+    ///
     /// Note that it's perfectly fine to throw away the return value if you don't care about the new average right now, and are
     /// just planning on using [MovingAverage::get] later down the line. The return value is just here for convenience.
     pub fn add(&mut self, sample: T) -> T {
@@ -34,7 +36,7 @@ impl<T: Averageable, const N: usize> MovingAverage<T, N> {
     }
 
     /// Gets the average of the samples collected in the current window.
-    /// 
+    ///
     /// ### Returns
     /// * `Some(avg)`, where `avg` is the mean average of the samples in the window.
     /// * `None` if there are no samples in the window yet.

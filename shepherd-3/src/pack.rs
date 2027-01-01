@@ -6,10 +6,7 @@ use crate::{
 
 // Only the 25A balancing patch names these, and that is compiled out under `hil`.
 #[cfg(not(feature = "hil"))]
-use crate::{
-    segments::ChipKind,
-    state_machine::BmsState,
-};
+use crate::{segments::ChipKind, state_machine::BmsState};
 
 pub mod analyzer {
     use super::*;
@@ -248,43 +245,19 @@ pub mod analyzer {
                 open_cell_voltage: IndexByChip::from_fn(|_| IndexByCell::from_fn(|_| f32::MIN.volts())),
                 ow_fault: IndexByChip::from_fn(|_| IndexByCell::from_fn(|_| false)),
 
-                max_temp: CriticalCellValue {
-                    value: f32::MIN.celsius(),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
-                min_temp: CriticalCellValue {
-                    value: f32::MAX.celsius(),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
+                max_temp: CriticalCellValue { value: f32::MIN.celsius(), chip: ChipId::Chip0, cell: CellId::Cell1 },
+                min_temp: CriticalCellValue { value: f32::MAX.celsius(), chip: ChipId::Chip0, cell: CellId::Cell1 },
                 avg_temp: f32::MIN.celsius(),
 
                 on_board_temps: IndexByChip::from_fn(|_| IndexByOnboardTherm::from_fn(|_| f32::MIN.celsius())),
 
-                max_voltage: CriticalCellValue {
-                    value: f32::MIN.volts(),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
-                min_voltage: CriticalCellValue {
-                    value: f32::MAX.volts(),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
+                max_voltage: CriticalCellValue { value: f32::MIN.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 },
+                min_voltage: CriticalCellValue { value: f32::MAX.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 },
                 avg_voltage: f32::MIN.volts(),
                 delta_voltage: f32::MIN.volts(),
 
-                max_ocv: CriticalCellValue {
-                    value: f32::MIN.volts(),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
-                min_ocv: CriticalCellValue {
-                    value: f32::MAX.volts(),
-                    chip: ChipId::Chip0,
-                    cell: CellId::Cell1,
-                },
+                max_ocv: CriticalCellValue { value: f32::MIN.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 },
+                min_ocv: CriticalCellValue { value: f32::MAX.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 },
                 avg_ocv: f32::MIN.volts(),
                 delta_ocv: f32::MIN.volts(),
                 pack_ocv: f32::MIN.volts(),
@@ -292,10 +265,7 @@ pub mod analyzer {
                 ocv_timer: None,
                 ocv_is_first_reading: true,
 
-                max_chiptemp: CriticalChipValue {
-                    value: f32::MIN.celsius(),
-                    chip: ChipId::Chip0,
-                },
+                max_chiptemp: CriticalChipValue { value: f32::MIN.celsius(), chip: ChipId::Chip0 },
 
                 segment_average_temps: IndexBySegment::from_fn(|_| f32::MIN.celsius()),
                 segment_average_volts: IndexBySegment::from_fn(|_| f32::MIN.volts()),
@@ -315,20 +285,9 @@ pub mod analyzer {
 
         /// Rejects thermistor samples that are out of range or jump too far, and tracks min/max over only the trusted ones.
         fn sanitize_temps(&mut self, cell_temps: &IndexByChip<IndexByCell<Celsius>>, die_temps: &IndexByChip<Celsius>) {
-            self.max_temp = CriticalCellValue {
-                value: f32::MIN.celsius(),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
-            self.min_temp = CriticalCellValue {
-                value: f32::MAX.celsius(),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
-            self.max_chiptemp = CriticalChipValue {
-                value: f32::MIN.celsius(),
-                chip: ChipId::Chip0,
-            };
+            self.max_temp = CriticalCellValue { value: f32::MIN.celsius(), chip: ChipId::Chip0, cell: CellId::Cell1 };
+            self.min_temp = CriticalCellValue { value: f32::MAX.celsius(), chip: ChipId::Chip0, cell: CellId::Cell1 };
+            self.max_chiptemp = CriticalChipValue { value: f32::MIN.celsius(), chip: ChipId::Chip0 };
 
             let mut total_temp = 0.0.celsius();
             let mut valid_temp_count = 0_usize;
@@ -433,26 +392,10 @@ pub mod analyzer {
         /// This should be called after `open_cell_voltage` has been initialized with actual stuff.
         pub async fn calc_pack_voltage_stats(&mut self) {
             // Reset the last cycle's critical values.
-            self.max_voltage = CriticalCellValue {
-                value: f32::MIN.volts(),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
-            self.max_ocv = CriticalCellValue {
-                value: f32::MIN.volts(),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
-            self.min_voltage = CriticalCellValue {
-                value: f32::MAX.volts(),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
-            self.min_ocv = CriticalCellValue {
-                value: f32::MAX.volts(),
-                chip: ChipId::Chip0,
-                cell: CellId::Cell1,
-            };
+            self.max_voltage = CriticalCellValue { value: f32::MIN.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 };
+            self.max_ocv = CriticalCellValue { value: f32::MIN.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 };
+            self.min_voltage = CriticalCellValue { value: f32::MAX.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 };
+            self.min_ocv = CriticalCellValue { value: f32::MAX.volts(), chip: ChipId::Chip0, cell: CellId::Cell1 };
 
             let mut total_volt = 0.0.volts();
             let mut total_ocv = 0.0.volts();
@@ -679,7 +622,8 @@ pub mod analyzer {
                 BmsState::Charging => *normal_cell_voltages.get().data(),
                 // If we are not charging, get filtered cell voltages.
                 _ => *filtered_cell_voltages.get().data(),
-            }.map(|h| h.map(|h| h.into_volts()));
+            }
+            .map(|h| h.map(|h| h.into_volts()));
 
             let analyzer = working_analyzer.get_or_insert_with(|| Analyzer::new());
 

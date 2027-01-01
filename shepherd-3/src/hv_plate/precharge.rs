@@ -281,8 +281,24 @@ mod task {
                     _ => f32::NAN,
                 };
                 defmt_monitor::monitor!("HvPlate/Precharge/State", desc = "Precharge supervisor state", "{}", requested_state);
-                defmt_monitor::monitor!("HvPlate/Precharge/TsVolts", desc = "Averaged TS voltage, in volts. NaN means no source has ever reported one, which is not the same as a bus at 0 V.", "{=f32}", match ts { Some(ts) => ts.into_f32(), None => f32::NAN });
-                defmt_monitor::monitor!("HvPlate/Precharge/BattVolts", desc = "Averaged pack voltage, in volts, summed from the segment cell readings. NaN until the analyzer has published.", "{=f32}", match batt { Some(batt) => batt.into_f32(), None => f32::NAN });
+                defmt_monitor::monitor!(
+                    "HvPlate/Precharge/TsVolts",
+                    desc = "Averaged TS voltage, in volts. NaN means no source has ever reported one, which is not the same as a bus at 0 V.",
+                    "{=f32}",
+                    match ts {
+                        Some(ts) => ts.into_f32(),
+                        None => f32::NAN,
+                    }
+                );
+                defmt_monitor::monitor!(
+                    "HvPlate/Precharge/BattVolts",
+                    desc = "Averaged pack voltage, in volts, summed from the segment cell readings. NaN until the analyzer has published.",
+                    "{=f32}",
+                    match batt {
+                        Some(batt) => batt.into_f32(),
+                        None => f32::NAN,
+                    }
+                );
                 defmt_monitor::monitor!("HvPlate/Precharge/Ratio", desc = "Averaged TS voltage as a fraction of averaged pack voltage. NaN when either is unknown.", "{=f32}", ratio);
                 defmt_monitor::monitor!("HvPlate/Precharge/Weld", desc = "Welded-contact verdict. Unknown means the test could not run, not that the contacts are fine.", "{}", detected_weld_state);
                 defmt_monitor::monitor!("HvPlate/Precharge/RelayState", desc = "What the 2950 last acknowledged about GPO4, which is not necessarily what the contacts are doing.", "{}", acknowledged_state);

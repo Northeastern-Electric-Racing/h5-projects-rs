@@ -583,9 +583,9 @@ pub mod task {
 
                 let mut state_change = false;
 
-                let mut die_temp= IndexByChip::from_value(Celsius::new(0.0));
+                let mut die_temp = IndexByChip::from_value(Celsius::new(0.0));
                 let mut chip_temp = IndexByChip::from_value(Celsius::new(0.0));
-                let mut resistor_temp= IndexByChip::from_value(Celsius::new(0.0));
+                let mut resistor_temp = IndexByChip::from_value(Celsius::new(0.0));
 
                 for segment in SegmentId::iter() {
                     let alpha = segment.alpha();
