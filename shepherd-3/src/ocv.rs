@@ -1,6 +1,4 @@
-//! Open-circuit voltage: when the pack is at rest, and what the cells read at that moment.
-//!
-//! Latched here rather than in the analyzer because it waits on a current threshold, judged at the shunt's cadence rather than the segments'.
+//! Open-circuit cell voltages, latched once the pack has rested.
 
 use embassy_time::{Duration, Instant};
 
@@ -15,10 +13,10 @@ use crate::pack::Source;
 /// Below this the pack counts as unloaded.
 const OCV_CURR_THRESH: Current = Current::from_amps(0.5_f32);
 
-/// How long the pack has to stay unloaded before its cell voltages count as open-circuit. A dwell the cells live through, not one the MCU measures.
+/// How long the pack has to stay unloaded before its cell voltages count as open-circuit.
 const OCV_TIMER_DURATION: Duration = Duration::from_millis(1500);
 
-/// The snapshot's statistics, kept apart from the per-cell array so a reader after one number does not copy the whole thing.
+/// Kept apart from the per-cell array so a reader after one number copies less.
 #[derive(Copy, Clone)]
 pub struct OcvStats {
     pub max: CriticalCellValue<Voltage>,
@@ -26,13 +24,12 @@ pub struct OcvStats {
     pub avg: Voltage,
     pub delta: Voltage,
     pub pack: Voltage,
-    /// Per-segment sums of the snapshot, and those sums over the cells in a segment.
     pub segment_total_volts: IndexBySegment<Voltage>,
     pub segment_average_volts: IndexBySegment<Voltage>,
 }
 
 impl OcvStats {
-    /// The sentinels the analyzer used to start from, for a reader that runs before the first snapshot.
+    /// Sentinel values for a reader that runs before the first snapshot.
     pub fn empty() -> Self {
         Self {
             max: CriticalCellValue::new(Voltage::new::<volt>(f32::MIN), ChipId::Chip0, CellId::Cell1),
@@ -46,7 +43,7 @@ impl OcvStats {
     }
 }
 
-/// What the tracker publishes, stamped with the moment the pack was judged settled.
+/// The latched snapshot, stamped with when the analyzer published those cells.
 #[derive(Copy, Clone)]
 pub struct OcvData {
     pub open_cell_voltage: IndexByChip<IndexByCell<Voltage>>,
@@ -60,7 +57,6 @@ pub fn ocv() -> &'static UnwriteableStartupCell<Stamped<OcvData>> {
     OCV.to_unwriteable()
 }
 
-/// Called only by [`task`].
 fn store(data: OcvData, settled_at: Instant) {
     OCV.set(Stamped::new(data, settled_at))
 }
@@ -73,6 +69,8 @@ struct Tracker {
     rest_allowed: bool,
     /// Deadline after which the pack has been unloaded long enough to snapshot.
     rest_timer: Option<Deadline>,
+    /// MCU time the rest timer started; under `hil` the deadline runs on sim time instead.
+    rest_started_at: Option<Instant>,
     /// Whether we are still waiting for the first plausible cell voltage to seed the snapshot.
     is_first_reading: bool,
 }
@@ -84,6 +82,7 @@ impl Tracker {
             stats: OcvStats::empty(),
             rest_allowed: false,
             rest_timer: None,
+            rest_started_at: None,
             is_first_reading: true,
         }
     }
@@ -92,16 +91,17 @@ impl Tracker {
     fn observe(&mut self) {
         use crate::pack::analyzer;
 
-        // Whichever instrument is currently believed. A CAN reporter measures its own branch, not the pack.
+        // A CAN reporter measures its own branch, not the pack.
         let Some(sourced) = crate::pack::pack_current_by_policy(&Source::PLATE_FIRST) else {
+            self.leave_rest();
             return;
         };
-        let mut pack_current = sourced.value.get();
+        let pack_current = sourced.value.get();
 
         let ocv_update_allowed: bool = { pack_current.abs() < OCV_CURR_THRESH && crate::charging::charger_output_disabled() && !crate::charging::are_we_actively_balancing().as_bool() };
         self.rest_allowed = ocv_update_allowed;
 
-        let mut update_ocv = false;
+        let mut seed = false;
 
         if self.is_first_reading {
             let last_cell: Option<Voltage> = analyzer::analyzer().try_partial_get(|holder| holder.data.corrected_cell_voltages[ChipId::last()][CellId::last()]);
@@ -111,37 +111,49 @@ impl Tracker {
                 && last_cell < Voltage::from_volts(5.0_f32)
             {
                 self.is_first_reading = false;
-                update_ocv = true;
+                seed = true;
             }
         }
 
-        // `OCV_TIMER_DURATION` is a dwell the cells relax through, so under HIL it is counted in
-        // simulation time, which also holds the timer cleared until that time is available.
+        // Under HIL the dwell is counted in sim time, so the timer stays cleared until sim time is available.
         #[cfg(not(feature = "hil"))]
         let resting_at = ocv_update_allowed.then(Instant::now);
         #[cfg(feature = "hil")]
         let resting_at = ocv_update_allowed.then(crate::hil::sim_time::now).flatten();
 
+        let mut rest_elapsed = false;
         match resting_at {
             Some(now) => match self.rest_timer {
-                Some(deadline) if deadline.past_at(now) => update_ocv = true,
+                Some(deadline) if deadline.past_at(now) => rest_elapsed = true,
                 Some(_) => {},
-                None => self.rest_timer = Some(Deadline::expire_after(now, OCV_TIMER_DURATION)),
+                None => {
+                    self.rest_timer = Some(Deadline::expire_after(now, OCV_TIMER_DURATION));
+                    self.rest_started_at = Some(Instant::now());
+                },
             },
-            None => self.rest_timer = None,
+            None => self.leave_rest(),
         }
 
-        if !update_ocv {
+        if !seed && !rest_elapsed {
             return;
         }
 
         let Some((corrected, measured_at)) = analyzer::analyzer().try_partial_get(|holder| (holder.data.corrected_cell_voltages, holder.last_updated)) else {
             return;
         };
+        // Cells the analyzer published before rest began were still under load.
+        if !seed && self.rest_started_at.is_some_and(|started| measured_at < started) {
+            return;
+        }
         self.open_cell_voltage = corrected;
         self.recalculate();
 
         store(OcvData { open_cell_voltage: self.open_cell_voltage, stats: self.stats }, measured_at);
+    }
+
+    fn leave_rest(&mut self) {
+        self.rest_timer = None;
+        self.rest_started_at = None;
     }
 
     /// Recomputes every statistic from the snapshot just latched.
@@ -222,7 +234,7 @@ mod task {
 
     /// The OCV telemetry, on the segments' cadence.
     async fn report() {
-        let stats = ocv().try_partial_get(|snapshot| snapshot.get().stats).unwrap_or_else(OcvStats::empty);
+        let stats = ocv().try_partial_get(|snapshot| snapshot.get_ref().stats).unwrap_or_else(OcvStats::empty);
 
         can::send(
             CellVoltage {
@@ -238,8 +250,7 @@ mod task {
         )
         .await;
 
-        #[cfg(defmt_monitor)]
-        '_defmt_monitor: {
+        if cfg!(defmt_monitor) {
             defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/high_val", desc = "Value of highest open cell voltage, in volts.", "{=f32}", stats.max.value().get::<volt>());
             defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/high_cell", desc = "The cell `high_val` was measured from.", "{}", stats.max.cell());
             defmt_monitor::monitor!("AnalyzerDebug/OpenCellVoltage/high_chip", desc = "The chip `high_val` was measured from.", "{}", stats.max.chip());
@@ -275,8 +286,7 @@ mod task {
         )
         .await;
 
-        #[cfg(defmt_monitor)]
-        '_defmt_monitor: {
+        if cfg!(defmt_monitor) {
             for segment in SegmentId::iter() {
                 defmt_monitor::monitor!(["AnalyzerDebug/SegmentAverageVoltages/seg_{=u8}/", segment.as_u8()], desc = "Average voltage for this segment, in volts.", "{=f32}", stats.segment_average_volts[segment].get::<volt>());
             }
@@ -305,16 +315,14 @@ mod task {
         )
         .await;
 
-        #[cfg(defmt_monitor)]
-        '_defmt_monitor: {
+        if cfg!(defmt_monitor) {
             for segment in SegmentId::iter() {
                 defmt_monitor::monitor!(["AnalyzerDebug/SegmentTotalVoltages/seg_{=u8}/", segment.as_u8()], desc = "Total voltage for this segment, in volts.", "{=f32}", stats.segment_total_volts[segment].get::<volt>());
             }
         }
 
-        #[cfg(defmt_monitor)]
-        '_defmt_monitor: {
-            let cells = ocv().try_partial_get(|snapshot| snapshot.get().open_cell_voltage);
+        if cfg!(defmt_monitor) {
+            let cells = ocv().try_partial_get(|snapshot| snapshot.get_ref().open_cell_voltage);
             for chip in ChipId::iter() {
                 for cell in CellId::iter() {
                     defmt_monitor::monitor!(["AnalyzerDebug/Cells/chip_{=u8}/cell_{=u8}/open_cell_voltage", chip.as_u8(), cell.as_u8()], desc = "Open cell voltage, in volts.", "{=f32}", cells.map_or(f32::NAN, |c| c[chip][cell].get::<volt>()));
@@ -339,22 +347,19 @@ mod task {
                 },
             }
 
-            #[cfg(defmt_monitor)]
-            '_defmt_monitor: {
-                defmt_monitor::monitor!("AnalyzerDebug/calc_open_cell_voltage()/ocv_update_allowed", desc = "", "{}", &tracker.rest_allowed);
-                defmt_monitor::monitor!("AnalyzerDebug/calc_open_cell_voltage()/ocv_is_first_reading", desc = "", "{}", tracker.is_first_reading);
-                defmt_monitor::monitor!("AnalyzerDebug/calc_open_cell_voltage()/ocv_timer", desc = "", "{}", tracker.rest_timer);
-                defmt_monitor::monitor!("AnalyzerDebug/Ocv/is_first_reading", desc = "Whether we are still waiting for the first plausible cell voltage to seed the OCV snapshot.", "{=bool}", tracker.is_first_reading);
-                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_timer_running", desc = "Whether the pack is quiet enough (low current, charger off, not balancing) for the OCV rest timer to be counting.", "{=bool}", tracker.rest_timer.is_some());
+            if cfg!(defmt_monitor) {
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_allowed", desc = "Whether the last check found the pack unloaded, charger off and not balancing.", "{=bool}", tracker.rest_allowed);
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/is_first_reading", desc = "Whether the OCV snapshot is still waiting for its first plausible seed.", "{=bool}", tracker.is_first_reading);
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_timer_running", desc = "Whether the OCV rest timer is counting.", "{=bool}", tracker.rest_timer.is_some());
                 #[cfg(not(feature = "hil"))]
                 let rest_clock = Some(Instant::now());
                 #[cfg(feature = "hil")]
                 let rest_clock = crate::hil::sim_time::now();
-                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_timer_expired", desc = "Whether the rest timer has run out, so the OCV snapshot is being refreshed every cycle.", "{=bool}", rest_clock.is_some_and(|now| tracker.rest_timer.is_some_and(|deadline| deadline.past_at(now))));
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_timer_expired", desc = "Whether the rest timer has run out, so the OCV snapshot refreshes every check.", "{=bool}", rest_clock.is_some_and(|now| tracker.rest_timer.is_some_and(|deadline| deadline.past_at(now))));
                 #[cfg(feature = "hil")]
-                defmt_monitor::monitor!("AnalyzerDebug/Ocv/sim_clock", desc = "Whether simulation time is available. False until RDHILTIME has been answered, and while it is false the rest timer is held cleared so no OCV snapshot is taken.", "{=bool}", rest_clock.is_some());
-                defmt_monitor::monitor!("AnalyzerDebug/Ocv/secs_since_settled", desc = "Seconds since the last OCV snapshot was taken. NaN if none has been taken yet.", "{=f32}", ocv().try_partial_get(|snapshot| snapshot.age().as_millis() as f32 / 1000.0).unwrap_or(f32::NAN));
-                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_current_source", desc = "Which instrument the current that judged rest came from. None until one has a fresh reading.", "{}", crate::pack::pack_current_by_policy(&Source::PLATE_FIRST).map(|current| current.from));
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/sim_clock", desc = "Whether simulation time is available; the rest timer is held cleared until it is.", "{=bool}", rest_clock.is_some());
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/secs_since_settled", desc = "Seconds since the last OCV snapshot, NaN if none yet.", "{=f32}", ocv().try_partial_get(|snapshot| snapshot.age().as_millis() as f32 / 1000.0).unwrap_or(f32::NAN));
+                defmt_monitor::monitor!("AnalyzerDebug/Ocv/rest_current_source", desc = "Which instrument supplied the current that judged rest.", "{}", crate::pack::pack_current_by_policy(&Source::PLATE_FIRST).map(|current| current.from));
             }
         }
     }

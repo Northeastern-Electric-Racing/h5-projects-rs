@@ -1,8 +1,4 @@
-//! The Simulink model's own clock, read over the same UART that stands in for isoSPI.
-//!
-//! A HIL rig runs the model about five times slower than real time, so a dwell the simulated pack
-//! lived through is not the interval the MCU measured. Anything whose correctness depends on the
-//! former reads [`now`]; everything else stays on `Instant`, which is the MCU's clock.
+//! The Simulink model's clock, which runs about five times slower than real time on a HIL rig.
 
 use core::cell::Cell;
 use embassy_sync::blocking_mutex::ThreadModeMutex;
@@ -17,7 +13,7 @@ use adbms2950::chip::{
 /// Simulation time the model last reported, in microseconds. `None`, never zero, until it answers.
 static SIM_MICROS: ThreadModeMutex<Cell<Option<u64>>> = ThreadModeMutex::new(Cell::new(None));
 
-/// The model's clock as of its last answer. `None` until it has spoken, when a caller has to hold rather than guess.
+/// The model's clock as of its last answer, `None` until it has answered.
 pub fn now() -> Option<Instant> {
     SIM_MICROS.lock(|micros| micros.get()).map(Instant::from_micros)
 }
@@ -32,8 +28,7 @@ const fn query() -> [u8; 4] {
     [command[0], command[1], pec.pec0(), pec.pec1()]
 }
 
-/// Reads the model's clock, but only after the one read whose timestamp is load bearing.
-/// The reply lags the SNAP by a couple of frames, which cancels because the accumulator only ever differences two stamps.
+/// Reads the model's clock after the accumulator read; the reply lag cancels because only differences of stamps are used.
 pub(super) async fn refresh_after(command: &[u8], tx: &mut UartTx<'static, Async>, rx: &mut UartRx<'static, Async>) {
     if command != AccumulatedCurrentAndBatteryVoltage::READ_COMMAND.to_bytes().as_slice() {
         return;

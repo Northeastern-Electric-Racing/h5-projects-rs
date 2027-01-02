@@ -176,7 +176,7 @@ mod state {
             /// Max cells per chip to balance simultaneously (need this due to thermal limit).
             const MAX_BALANCE_CELLS_PER_CHIP: usize = 7;
 
-            let (ocv, min_ocv) = crate::ocv::ocv().try_partial_get(|s| (s.get().open_cell_voltage, s.get().stats.min.value()))?;
+            let (ocv, min_ocv) = crate::ocv::ocv().try_partial_get(|s| (s.get_ref().open_cell_voltage, s.get_ref().stats.min.value()))?;
 
             let mut any_picked = false;
             let picked = IndexByChip::from_fn(|chip| {
@@ -494,7 +494,7 @@ mod state {
             // `default` has no clock to date the opening deadline from, so the first tick that has one does it.
             let stage = *self.stage.get_or_insert_with(|| ChargeStage::LongChargeUp(LongChargeUp::new(now)));
 
-            let Some((max_ocv, delta_ocv)) = crate::ocv::ocv().try_partial_get(|s| (s.get().stats.max.value(), s.get().stats.delta)) else {
+            let Some((max_ocv, delta_ocv)) = crate::ocv::ocv().try_partial_get(|s| (s.get_ref().stats.max.value(), s.get_ref().stats.delta)) else {
                 return;
             };
             let Some(max_voltage) = analyzer::analyzer().try_partial_get(|h| h.data.max_voltage.value()) else {
@@ -700,18 +700,17 @@ pub async fn charger_task() -> ! {
             current_off_deadline_for_not_charging = Deadline::expire_in(CHARGER_COMMAND_SEND_FREQUENCY);
         }
 
-        #[cfg(defmt_monitor)]
-        '_defmt_monitor: {
+        if cfg!(defmt_monitor) {
             let charger = CHARGE_STATE.read();
             defmt_monitor::monitor!("Charging/ChargeStage", desc = "Current ChargeStage", "{}", charger.stage());
             defmt_monitor::monitor!("Charging/Current", desc = "Current that we should be requesting from the charger right now.", "{}", charger.current());
             defmt_monitor::monitor!("Charging/PwmDutyCycle", desc = "PWM Duty Cycle that is currently stored (based on Calypso command).", "{}", get_pwm_duty_cycle());
-            defmt_monitor::monitor!("Charging/ChargerPresent", desc = "Whether a charger box frame has arrived recently enough to count as plugged in. Judged at the read off the last frame's stamp, so nothing ticks it.", "{=bool}", crate::pack::charger_connected());
+            defmt_monitor::monitor!("Charging/ChargerPresent", desc = "Whether a charger box frame has arrived recently enough to count as plugged in.", "{=bool}", crate::pack::charger_connected());
             defmt_monitor::monitor!("Charging/AreWeActivelyBalancing", desc = "Are we actively balancing?", "{}", are_we_actively_balancing());
             defmt_monitor::monitor!("Charging/ChargingMessageSentCount", desc = "Times we have sent the message to request current from the charger (or not request current).", "{}", charging_message_sent_count);
             defmt_monitor::monitor!("Charging/charger_output_disabled()", desc = "", "{}", &charger_output_disabled());
             #[cfg(feature = "hil")]
-            defmt_monitor::monitor!("Charging/SimClock", desc = "Whether simulation time is available. False until RDHILTIME has been answered, and while it is false the charge stage machine does not advance at all.", "{=bool}", crate::hil::sim_time::now().is_some());
+            defmt_monitor::monitor!("Charging/SimClock", desc = "Whether simulation time is available; the charge stage machine holds until it is.", "{=bool}", crate::hil::sim_time::now().is_some());
         }
 
         ticker.next().await;

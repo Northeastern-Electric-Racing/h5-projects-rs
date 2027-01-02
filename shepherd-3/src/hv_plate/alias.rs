@@ -1,5 +1,4 @@
-//! The one isoSPI line and chip API this board talks to, named once so the task loop, the cache
-//! and the recovery service agree without any of them importing each other.
+//! The isoSPI line and chip API types shared by the task loop, the cache and the recovery service.
 
 #[cfg(not(feature = "hil"))]
 use embassy_stm32::{

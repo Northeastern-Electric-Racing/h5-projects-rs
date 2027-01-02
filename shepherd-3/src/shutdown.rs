@@ -14,8 +14,7 @@ pub fn circuit_closed() -> bool {
     CIRCUIT_CLOSED.load(Ordering::Relaxed)
 }
 
-/// `true` when the accumulator shutdown sense has read high for 200ms straight. Low means the AIRs cannot be energized whatever else is going on.
-/// One atomic read, safe to call from an interrupt.
+/// Whether the accumulator shutdown sense has read high for 200 ms straight. Safe to call from an interrupt.
 pub fn acc_sense_closed() -> bool {
     ACC_SENSE_CLOSED.load(Ordering::Relaxed)
 }
@@ -43,7 +42,6 @@ impl Debouncer {
     /// The whole point of the debounce is that [`Self::stable`] does not move until the
     /// disagreement has lasted [`DEBOUNCE_TIME`], so a line that is chattering shows up here and
     /// nowhere else.
-    #[cfg_attr(not(defmt_monitor), allow(dead_code))]
     const fn pending(&self) -> bool {
         self.disagreed_at.is_some()
     }
@@ -112,8 +110,9 @@ pub async fn shutdown_task() -> ! {
         CIRCUIT_CLOSED.store(and_for_all_reads.stable(), Ordering::Relaxed);
         ACC_SENSE_CLOSED.store(acc_sense.stable(), Ordering::Relaxed);
 
-        #[cfg(defmt_monitor)]
-        '_defmt_monitor: {
+        if cfg!(defmt_monitor) {
+            // Copies, so the monitor macro borrows these instead of holding the originals across the awaits below.
+            let (raw_ts_minus, raw_ts_plus, raw_acc_sense, raw_tsip_sense, combined) = (raw_ts_minus, raw_ts_plus, raw_acc_sense, raw_tsip_sense, combined);
             defmt_monitor::monitor!("Shutdown/TsMinus/raw", desc = "TS- shutdown sense pin as read this tick, before debouncing.", "{=bool}", raw_ts_minus);
             defmt_monitor::monitor!("Shutdown/TsMinus/debounced", desc = "TS- shutdown sense after 200 ms of agreement.", "{=bool}", ts_minus.stable());
             defmt_monitor::monitor!("Shutdown/TsMinus/pending", desc = "TS- raw reading currently disagrees with its debounced value, so the line is bouncing.", "{=bool}", ts_minus.pending());

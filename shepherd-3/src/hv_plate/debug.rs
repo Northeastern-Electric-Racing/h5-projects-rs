@@ -12,21 +12,14 @@ pub async fn hv_plate_debug() {
 
     let current_voltage_ready = cache::CACHE.current_voltage().reading().ready().await;
     let voltages_ready = cache::CACHE.voltages().reading().ready().await;
-    let accumulated_ready = cache::CACHE.accumulated().reading().ready().await;
-    let flag_ready = cache::CACHE.flag().reading().ready().await;
     let aux_ready = cache::CACHE.aux().reading().ready().await;
-    let status_ready = cache::CACHE.status().reading().ready().await;
 
     loop {
         subscription.wait().await;
 
-        // `accumulated`, `flag` and `status` are read only by the monitor block below.
         let current_voltage = current_voltage_ready.get().nice();
         let voltages = voltages_ready.get().nice();
-        let accumulated = accumulated_ready.get().nice();
-        let flag = flag_ready.get().nice();
         let aux = aux_ready.get().nice();
-        let status = status_ready.get().nice();
 
         '_debug_log: {
             defmt::debug!("HV Plate Data:");
@@ -44,24 +37,23 @@ pub async fn hv_plate_debug() {
             defmt::debug!("Secondary Internal Temperature: {=f32} C", aux.secondary_temperature.get::<degree_celsius>());
         }
 
-        #[cfg(defmt_monitor)]
-        '_defmt_monitor: {
-            // The headline measurements.
-            defmt_monitor::monitor!("HvPlate/PackCurrent", desc = "Pack current through the shunt, in amps. Positive is into the pack.", "{=f32}", current_voltage.pack_current.get::<ampere>());
+        if cfg!(defmt_monitor)
+            && let Some(accumulated) = cache::CACHE.accumulated().reading().try_partial_get(|reading| reading.nice())
+            && let Some(flag) = cache::CACHE.flag().reading().try_partial_get(|reading| reading.nice())
+            && let Some(status) = cache::CACHE.status().reading().try_partial_get(|reading| reading.nice())
+        {
+            // Main measurements (instantaneous/not accumulated).
+            defmt_monitor::monitor!("HvPlate/PackCurrent", desc = "Pack current through the shunt, in amps. Positive is discharge.", "{=f32}", current_voltage.pack_current.get::<ampere>());
             defmt_monitor::monitor!("HvPlate/BattVoltage", desc = "BATT-side voltage, in volts.", "{=f32}", current_voltage.batt_voltage.get::<volt>());
             defmt_monitor::monitor!("HvPlate/TsVoltage", desc = "Tractive system voltage, in volts.", "{=f32}", voltages.ts_voltage.get::<volt>());
-
-            // The same two quantities off the accumulator rather than a single conversion. Nothing
-            // consumes these yet: they are here to be compared against the instant pair on the rig,
-            // which is what decides whether `validated` should prefer them. Expect the same mean,
-            // visibly less noise, and half a window of lag.
-            defmt_monitor::monitor!("HvPlate/Accumulated/PackCurrent", desc = "Pack current averaged across one accumulator window, in amps, discharge positive. NaN until a window has closed -- under HIL that may be never, which is the risk in preferring this over HvPlate/PackCurrent.", "{=f32}", super::pack_current().map_or(f32::NAN, |current| current.get().get::<ampere>()));
-            defmt_monitor::monitor!("HvPlate/Accumulated/BattVoltage", desc = "BATT-side voltage averaged across one accumulator window, in volts. Needs no calibration, so it is good from the first closed window. NaN until one has.", "{=f32}", super::batt_voltage().map_or(f32::NAN, |voltage| voltage.get().get::<volt>()));
             defmt_monitor::monitor!("HvPlate/ShuntTemperature", desc = "Shunt thermistor temperature, in celsius.", "{=f32}", voltages.shunt_temperature.get::<degree_celsius>());
 
-            defmt_monitor::monitor!("HvPlate/Accumulated/CurrentSumMicrovolts", desc = "Summed shunt voltage across ACCN conversions, in microvolts, discharge positive. A running total, never reset here.", "{=i32}", accumulated.current_sum_microvolts);
-            defmt_monitor::monitor!("HvPlate/Accumulated/BattSumMicrovolts", desc = "Summed BATT-tap voltage across ACCN conversions, in microvolts.", "{=i32}", accumulated.batt_sum_microvolts);
-            defmt_monitor::monitor!("HvPlate/Accumulated/I1Cnt", desc = "I1ADC conversion counter. Says how many conversions the accumulator sums cover.", "{=u16}", flag.i1cnt());
+            // Accumulated measurements (averaged/summed).
+            defmt_monitor::monitor!("HvPlate/Accumulated/PackCurrent", desc = "Pack current averaged over one accumulator window, in amps. Positive is discharge.", "{=f32}", super::pack_current().map_or(f32::NAN, |current| current.get().get::<ampere>()));
+            defmt_monitor::monitor!("HvPlate/Accumulated/BattVoltage", desc = "BATT-side voltage averaged over one accumulator window, in volts.", "{=f32}", super::batt_voltage().map_or(f32::NAN, |voltage| voltage.get().get::<volt>()));
+            defmt_monitor::monitor!("HvPlate/Accumulated/CurrentSumMicrovolts", desc = "Running sum of shunt voltage, in microvolts. Positive is discharge.", "{=i32}", accumulated.current_sum_microvolts);
+            defmt_monitor::monitor!("HvPlate/Accumulated/BattSumMicrovolts", desc = "Running sum of BATT-tap voltage, in microvolts.", "{=i32}", accumulated.batt_sum_microvolts);
+            defmt_monitor::monitor!("HvPlate/Accumulated/I1Cnt", desc = "I1ADC conversion counter.", "{=u16}", flag.i1cnt());
             defmt_monitor::monitor!("HvPlate/Accumulated/I2Cnt", desc = "I2ADC conversion counter.", "{=u8}", flag.i2cnt());
 
             // The chip's own rails and sensors.

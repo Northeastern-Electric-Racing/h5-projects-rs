@@ -49,8 +49,7 @@ pub fn batt_voltage(tap_microvolts: i32) -> Voltage {
     tap * ((BATT_DIVIDER_R1 + BATT_DIVIDER_R2) / BATT_DIVIDER_R2)
 }
 
-/// Tractive-system voltage, from `Voltages1A::v2a` -- channel V2 on the V1ADC. The divider's bottom sits on VREF1P25, not ground, so the reference is added back.
-/// Not `Voltages2A::v2b`: that is the same pin on the V2ADC at -85 uV per code.
+/// TS voltage from `Voltages1A::v2a` (V2 on the V1ADC; `Voltages2A::v2b` is the same pin at -85 uV per code). The divider sits on VREF1P25, so that is added back.
 pub fn ts_voltage(tap_microvolts: i32) -> Voltage {
     let tap = Voltage::from_microvolts(tap_microvolts as f32);
     tap * ((TS_DIVIDER_R1 + TS_DIVIDER_R2) / TS_DIVIDER_R2) + VREF1P25
@@ -62,7 +61,7 @@ fn shunt_thermistor_resistance(tap_microvolts: i32) -> Resistance {
     THERMISTOR_DIVIDER * (tap / (VREF1P25 - tap))
 }
 
-/// Shunt temperature, from `Voltages1C::v7a` -- channel V7 on the V1ADC. Beta equation: `T = (T0 * B) / (T0 * ln(R / R0) + B)`.
+/// Shunt temperature from `Voltages1C::v7a` (V7 on the V1ADC), by the beta equation `T = (T0 * B) / (T0 * ln(R / R0) + B)`.
 pub fn shunt_temperature(tap_microvolts: i32) -> Temperature {
     let t0 = THERMISTOR_T0.get::<kelvin>();
     let log_r = libm::logf((shunt_thermistor_resistance(tap_microvolts) / THERMISTOR_R0).get::<ratio>());

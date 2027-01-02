@@ -1,8 +1,4 @@
-//! The UART that stands in for isoSPI on a HIL rig.
-//!
-//! There is no chip and no isoSPI on a rig: a Simulink model answers the same command frames over a
-//! UART, one per line. The transport below is shared; what differs per line is the peripheral and
-//! whether it carries the model's clock, and that lives in [`hv_plate`] and [`segments`].
+//! The UART a Simulink model answers isoSPI command frames on, standing in for the chips on a HIL rig.
 
 use embassy_stm32::{
     mode::Async,

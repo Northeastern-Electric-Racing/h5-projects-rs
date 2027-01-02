@@ -6,9 +6,6 @@
 //! - shunt temperature through a thermistor on a voltage channel
 //!
 //! The chip also drives the HV control relay from GPO4, via `HvPlate::set_hv_relay`.
-//!
-//! Much of what this module computes is read only by its monitors, hence the allow below.
-#![cfg_attr(not(defmt_monitor), allow(dead_code, unused_mut, unused_variables, unused_assignments))]
 
 mod alias;
 mod board;
@@ -31,7 +28,6 @@ mod api {
     /// One accumulator window, offset-corrected and in physical units.
     pub(crate) use super::shunt::Measurement;
 
-    /// The relay is the one thing the plate takes commands about rather than only reporting.
     pub(crate) use super::core::relay::{RelayRequest, RelayState};
 
     /// TS voltage off the 2950's own divider behind GPO2.
@@ -42,11 +38,6 @@ mod api {
     /// BATT-side voltage averaged across one accumulator window
     pub(crate) fn batt_voltage() -> Observed<Voltage> {
         shunt::published::batt_voltage()
-    }
-
-    /// BATT-side voltage off a single VB1ADC conversion.
-    pub(crate) fn instant_batt_voltage() -> Observed<Voltage> {
-        cache::CACHE.current_voltage().reading().try_partial_get(|reading| Stamped::new(reading.nice().batt_voltage, reading.read_at()))
     }
 
     /// Pack current averaged across one accumulator window offset-corrected. Positive is discharge.

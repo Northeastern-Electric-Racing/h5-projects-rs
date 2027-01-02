@@ -144,7 +144,6 @@ impl HvPlate {
             api.wait_for_reference().await?;
         }
 
-        // Set up ConfigA
         let config_a = const {
             ConfigA::new()
                 // BATT and TS dividers sit on the 1.25 V rail, the shunt thermistor on ground.
@@ -161,7 +160,6 @@ impl HvPlate {
         };
         api.set_configa(config_a).await?;
 
-        // Set up ConfigB.
         let config_b = const { ConfigB::new().with_oc1th(OC_THRESHOLD_DISABLED).with_oc2th(OC_THRESHOLD_DISABLED).with_oc3th(OC_THRESHOLD_DISABLED) };
         api.set_configb(config_b).await?;
 
@@ -198,7 +196,7 @@ impl HvPlate {
         Ok(())
     }
 
-    /// Drives the HV control relay on GPO4, active low. `Ok` only means the write went out -- [`Self::read_relay_state`] is what confirms it took.
+    /// Drives the HV control relay on GPO4, active low. `Ok` only means the write went out; [`Self::read_relay_state`] confirms it.
     async fn set_hv_relay(&mut self, energized: bool) -> Result<(), Error<alias::SpiError>> {
         use adbms2950::chip::registers::config_a::types::GpoOutputState;
 
@@ -223,8 +221,8 @@ impl HvPlate {
         let api = &self.api;
         let device = api.device();
         defmt_monitor::monitor!("HvPlate/IsoSpi/ServiceState", desc = "isoSPI link monitor state: Healthy, Verifying, Exhausted.", "{}", self.recovery_service.state());
-        defmt_monitor::monitor!("HvPlate/IsoSpi/ErrorsInWindow", desc = "PEC failures accumulated since the detector last re-baselined. A spike over 0 arms a 1500 ms window; over 16 when it closes declares a break.", "{=u32}", self.recovery_service.errors_in_window(api));
-        defmt_monitor::monitor!("HvPlate/Device/ActiveLine", desc = "Which isoSPI line is currently in use. The service switches this when a line's failure rate goes over threshold.", "{}", api.active_line());
+        defmt_monitor::monitor!("HvPlate/IsoSpi/ErrorsInWindow", desc = "PEC failures since the recovery detector last re-baselined.", "{=u32}", self.recovery_service.errors_in_window(api));
+        defmt_monitor::monitor!("HvPlate/Device/ActiveLine", desc = "Which isoSPI line is in use.", "{}", api.active_line());
         defmt_monitor::monitor!("HvPlate/Device/LineAErrorCount", desc = "Transactions that have failed on isoSPI line A since boot.", "{=u32}", api.line_error_count(adbms2950::api::LineId::A));
         defmt_monitor::monitor!("HvPlate/Device/LineBErrorCount", desc = "Transactions that have failed on isoSPI line B since boot.", "{=u32}", api.line_error_count(adbms2950::api::LineId::B));
         defmt_monitor::monitor!("HvPlate/Device/PecSuccessCount", desc = "Reads whose data PEC verified, since boot.", "{=u32}", device.pec_success_count());
@@ -234,7 +232,7 @@ impl HvPlate {
             defmt_monitor::monitor!("HvPlate/Device/ExpectedCommandCounter", desc = "Command counter we expect the chip to report next.", "{=u8}", device.expected_command_counter());
             defmt_monitor::monitor!("HvPlate/Device/ReportedCommandCounter", desc = "Command counter the chip reported on the most recent read. 255 if it has never been read.", "{=u8}", device.reported_command_counter().unwrap_or(u8::MAX));
         }
-        defmt_monitor::monitor!("HvPlate/Device/SuspectedReset", desc = "True if the chip reported counter 0 unexpectedly, meaning it rebooted and lost its configuration.", "{=bool}", device.suspected_reset());
+        defmt_monitor::monitor!("HvPlate/Device/SuspectedReset", desc = "Whether the chip's command counter says it rebooted and lost its configuration.", "{=bool}", device.suspected_reset());
     }
 }
 

@@ -1,6 +1,4 @@
 //! Caches SPI reads to the HV plate's ADBMS2950B chip.
-//!
-//! Device health (command counter, PEC tallies) lives in [`adbms2950::api::DeviceState`].
 
 use adbms2950::chip::registers::{
     ReadableGroup,
@@ -47,8 +45,7 @@ pub trait Decode: Copy {
         Instant::now()
     }
 
-    /// Simulation time at the same moment, for the one group that integrates over time. Taken
-    /// *after* the registers, because the HIL shim advances the simulation clock on that read.
+    /// Simulation time, taken after the registers because the HIL shim advances it on that read.
     #[cfg(feature = "hil")]
     fn sim_at() -> Option<Instant> {
         None
@@ -87,7 +84,7 @@ impl<N: Decode> Reading<N> {
         self.nice
     }
 
-    /// Nothing in this reading predates this. What freshness and liveness are judged against.
+    /// Taken before the first register read, so nothing in this reading predates it.
     pub const fn read_at(&self) -> Instant {
         self.read_at
     }
@@ -110,7 +107,7 @@ impl<N: Decode> Group<N> {
         Self { inner: StartupCell::new() }
     }
 
-    /// The cached reading, once there is one. The `Option`/`await` is the validity boundary.
+    /// The cached reading, once there is one.
     pub const fn reading(&self) -> &UnwriteableStartupCell<Reading<N>> {
         self.inner.to_unwriteable()
     }
@@ -145,7 +142,7 @@ pub struct CacheData {
 }
 
 impl CacheData {
-    /// Uninitialized. Called once, to build the static.
+    /// Every group starts unread.
     pub const fn new() -> Self {
         Self {
             current_voltage: Group::new(),
@@ -346,7 +343,7 @@ pub mod aux {
         pub epad: Voltage,
         /// Divided reference.
         pub vdiv: Voltage,
-        /// `TMP1`. Not the shunt temperature -- see [`super::voltages`].
+        /// `TMP1`, the die temperature; the shunt's is in [`super::voltages`].
         pub die_temperature: Temperature,
         /// `TMP2`.
         pub secondary_temperature: Temperature,

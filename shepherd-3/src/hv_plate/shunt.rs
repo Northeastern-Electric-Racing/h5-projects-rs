@@ -1,10 +1,4 @@
 //! The shunt as a current sensor: accumulator window bookkeeping and zero-offset calibration.
-//!
-//! One task, because one `ACC_WINDOW_SIGNAL` wake drives the whole pipeline: read the registers,
-//! close a window, correct it, publish. The two halves of a window part ways at the end of that,
-//! though. The BATT sum is a divider ratio and nothing else, so it is a finished measurement the
-//! moment the window closes; only the shunt sum owes a zero-offset correction. That is why
-//! [`published::batt_voltage`] is not behind [`Measurement::calibrated`].
 
 use crate::hv_plate;
 
@@ -37,7 +31,7 @@ mod accumulator {
     /// How long `I1CNTPHA` has to run before the measurement against it is worth believing.
     const CONVERSION_TIME_BASELINE: Duration = Duration::from_millis(500);
 
-    /// Registers one FLAG + IVB1ACC read.
+    /// One FLAG + IVB1ACC read.
     #[derive(Copy, Clone)]
     pub struct Registers {
         i1cnt: u16,
@@ -48,8 +42,7 @@ mod accumulator {
     }
 
     impl Registers {
-        /// Everything below measures an interval, so the stamp is the one that interval is counted
-        /// on. `None` under `hil` until simulation time is available: no clock, no interval.
+        /// `None` under `hil` until simulation time is available.
         pub fn read(flag: &hv_plate::cache::flag::Reading, accumulated: &hv_plate::cache::accumulated::Reading) -> Option<Self> {
             Some(Self {
                 i1cnt: flag.registers().i1cnt(),
@@ -65,16 +58,19 @@ mod accumulator {
             })
         }
 
+        #[cfg(defmt_monitor)]
         pub const fn i1cnt(&self) -> u16 {
             self.i1cnt
         }
 
         /// The counter's sub-phase, which `t_CONV` is measured from.
+        #[cfg(defmt_monitor)]
         pub const fn i1cntpha(&self) -> u16 {
             self.i1cntpha
         }
 
         /// When this reading was taken, on whichever clock the interval is counted on.
+        #[cfg(defmt_monitor)]
         pub const fn read_at(&self) -> Instant {
             self.read_at
         }
@@ -190,7 +186,6 @@ mod accumulator {
         /// `t_CONV` measured against that same clock: `t / dI1CNTPHA * 4`, divided by [`ACCN`].
         fn measure_conversion_time(&mut self, i1cntpha: u16, read_at: Instant) -> Option<u32> {
             let Some((base_pha, base_at)) = self.measurement_base else {
-                // We have to init the base measurement to something and skip this cycle
                 self.measurement_base = Some((i1cntpha, read_at));
                 return None;
             };
@@ -224,10 +219,12 @@ mod accumulator {
         }
 
         /// Should stay at zero. Non-zero means the task is not keeping up.
+        #[cfg(defmt_monitor)]
         pub const fn missed_windows(&self) -> u32 {
             self.missed_windows
         }
 
+        #[cfg(defmt_monitor)]
         pub const fn desyncs(&self) -> u32 {
             self.desyncs
         }
@@ -263,7 +260,7 @@ mod calibration {
         (i64::from(sum_microvolts) * i64::from(NANOS_PER_MICRO)) as f32 / SUM_NANOVOLTS_PER_AMP as f32
     }
 
-    /// One window's shunt sum
+    /// One window's shunt sum, offset-corrected.
     #[derive(Copy, Clone)]
     pub struct Measurement {
         /// Mean current across the window. Positive is discharge.
@@ -383,18 +380,22 @@ mod calibration {
             self.offset_taken_at.is_some()
         }
 
+        #[cfg(defmt_monitor)]
         pub const fn offset_sum_microvolts(&self) -> i32 {
             self.offset_sum_microvolts
         }
 
+        #[cfg(defmt_monitor)]
         pub fn offset_taken_at(&self) -> Option<Temperature> {
             self.offset_taken_at
         }
 
+        #[cfg(defmt_monitor)]
         pub const fn runs_accepted(&self) -> u32 {
             self.runs_accepted
         }
 
+        #[cfg(defmt_monitor)]
         pub const fn runs_rejected(&self) -> u32 {
             self.runs_rejected
         }
@@ -451,11 +452,10 @@ pub mod published {
 
 mod task {
     use super::*;
-    use crate::helpers::deadline::Deadline;
     use crate::helpers::stamped::Stamped;
     use crate::hv_plate::core::relay;
     #[cfg(defmt_monitor)]
-    use {crate::units::degree_celsius, embassy_time::Duration, uom::si::electric_current::ampere, uom::si::electric_potential::volt};
+    use {crate::helpers::deadline::Deadline, crate::units::degree_celsius, embassy_time::Duration, uom::si::electric_current::ampere, uom::si::electric_potential::volt};
 
     #[cfg(defmt_monitor)]
     const DIAGNOSTIC_PERIOD: Duration = Duration::from_millis(500);
@@ -471,7 +471,6 @@ mod task {
         let mut reader = accumulator::Reader::new();
         let mut calibrator = calibration::Calibrator::new();
 
-        // One slot, one consumer. `None` is a wiring bug, not a runtime condition.
         let mut acc_data_recv = hv_plate::core::task::signal::acc_window().receiver().expect("HvPlate: shunt: ACC_WINDOW_SIGNAL has no receiver slot left.");
 
         let current_voltage = hv_plate::cache::CACHE.current_voltage().reading().ready().await;
@@ -479,11 +478,15 @@ mod task {
         let accumulated = hv_plate::cache::CACHE.accumulated().reading().ready().await;
         let voltages = hv_plate::cache::CACHE.voltages().reading().ready().await;
 
+        #[cfg(defmt_monitor)]
         let mut latest_registers: Option<accumulator::Registers> = None;
+        #[cfg(defmt_monitor)]
         let mut latest_window: Option<accumulator::Window> = None;
+        #[cfg(defmt_monitor)]
         let mut latest_measurement: Option<Measurement> = None;
-
+        #[cfg(defmt_monitor)]
         let mut diagnostic_deadline = Deadline::expire_at_beginning_of_time();
+
         loop {
             let acc_window_status = acc_data_recv.changed().await;
 
@@ -496,7 +499,6 @@ mod task {
                 calibrator.abort();
             }
 
-            // Publish averaged batt voltage and pack current
             if let Some(registers) = acc_registers
                 && let Some(window) = reader.convert(registers)
             {
@@ -504,49 +506,50 @@ mod task {
 
                 calibrator.observe(&window, can_calibrate, shunt_temp);
                 let measurement = calibrator.correct(&window);
-                // The host stamp, not the accumulator's: `Stamped` always ages against the MCU's clock.
+                // Host stamp, because `Stamped` ages against the MCU clock.
                 published::publish_window(Stamped::new(measurement, accumulated.get().read_at()));
 
-                latest_window = Some(window);
-                latest_measurement = Some(measurement);
+                #[cfg(defmt_monitor)]
+                {
+                    latest_window = Some(window);
+                    latest_measurement = Some(measurement);
+                }
             }
 
-            // Publish instant current with calibrated offset
             let reading = current_voltage.get();
             published::publish_instant(reading.nice().pack_current - calibrator.offset_current(), reading.read_at());
 
             #[cfg(defmt_monitor)]
             if diagnostic_deadline.past() {
                 diagnostic_deadline = Deadline::expire_in(DIAGNOSTIC_PERIOD);
-                defmt_monitor::monitor!("HvPlate/Shunt/MissedWindows", desc = "Accumulator windows overwritten before the task read them. Should stay at zero; non-zero means the 25 ms budget is blown.", "{=u32}", reader.missed_windows());
-                defmt_monitor::monitor!("HvPlate/Shunt/Desyncs", desc = "Observations rejected because I1CNT could have lapped (a gap over ~2 s).", "{=u32}", reader.desyncs());
+                defmt_monitor::monitor!("HvPlate/Shunt/MissedWindows", desc = "Accumulator windows overwritten before the task read them; should stay zero.", "{=u32}", reader.missed_windows());
+                defmt_monitor::monitor!("HvPlate/Shunt/Desyncs", desc = "Conversion-time measurements rejected as implausible.", "{=u32}", reader.desyncs());
                 #[cfg(feature = "hil")]
-                #[cfg(feature = "hil")]
-                defmt_monitor::monitor!("HvPlate/Shunt/HilSimClockUs", desc = "Simulation time last reported over RDHILTIME, in us. NaN means none has arrived and nothing measured in simulation time is running.", "{=f32}", crate::hil::sim_time::now().map_or(f32::NAN, |now| now.as_micros() as f32));
-                defmt_monitor::monitor!("HvPlate/Shunt/Offset", desc = "Calibrated zero-current offset on the summed window, in microvolts. Datasheet bound is +/-32 uV across ACCN=32.", "{=i32}", calibrator.offset_sum_microvolts());
-                defmt_monitor::monitor!("HvPlate/Shunt/OffsetTemp", desc = "Shunt temperature when the offset was taken, in celsius. NaN until a calibration run is accepted.", "{=f32}", calibrator.offset_taken_at().map_or(f32::NAN, |temp| temp.get::<degree_celsius>()));
-                defmt_monitor::monitor!("HvPlate/Shunt/CanCalibrate", desc = "Whether windows are currently being collected for a shunt offset. Needs the relay read back open from CFGA and the accumulator shutdown sense low; always false under HIL, which drives neither.", "{=bool}", can_calibrate);
+                defmt_monitor::monitor!("HvPlate/Shunt/HilSimClockUs", desc = "Last simulation time reported over RDHILTIME, in us.", "{=f32}", crate::hil::sim_time::now().map_or(f32::NAN, |now| now.as_micros() as f32));
+                defmt_monitor::monitor!("HvPlate/Shunt/Offset", desc = "Calibrated zero-current offset on the summed window, in microvolts.", "{=i32}", calibrator.offset_sum_microvolts());
+                defmt_monitor::monitor!("HvPlate/Shunt/OffsetTemp", desc = "Shunt temperature when the offset was taken, in celsius.", "{=f32}", calibrator.offset_taken_at().map_or(f32::NAN, |temp| temp.get::<degree_celsius>()));
+                defmt_monitor::monitor!("HvPlate/Shunt/CanCalibrate", desc = "Whether windows are being collected for a shunt offset.", "{=bool}", can_calibrate);
                 defmt_monitor::monitor!("HvPlate/Shunt/CalibrationsAccepted", desc = "Shunt calibration runs that passed the offset and spread checks.", "{=u32}", calibrator.runs_accepted());
-                defmt_monitor::monitor!("HvPlate/Shunt/CalibrationsRejected", desc = "Shunt calibration runs thrown out. Persistent rejections with the AIRs commanded open suggest real current, i.e. a welded contactor.", "{=u32}", calibrator.runs_rejected());
+                defmt_monitor::monitor!("HvPlate/Shunt/CalibrationsRejected", desc = "Shunt calibration runs rejected; persistent rejections with the AIRs open suggest a welded contactor.", "{=u32}", calibrator.runs_rejected());
 
                 latest_registers = acc_registers.or(latest_registers);
                 if let Some(regs) = latest_registers {
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/I1cnt", desc = "Conversion counter as read from FLAG. Climbs by ACCN each window and wraps at 2048; standing still means the chip stopped converting.", "{=u16}", regs.i1cnt());
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/I1cntPha", desc = "Sub-phase of the conversion counter, 13 bits with I1CNT. The change in this across two reads is what t_CONV is measured from.", "{=u16}", regs.i1cntpha());
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/ReadAtUs", desc = "Timestamp the reading carries, in us. Under HIL this is simulation time, so it tracks HvPlate/Shunt/HilSimClockUs rather than the MCU's uptime.", "{=u64}", regs.read_at().as_micros());
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/I1cnt", desc = "Conversion counter from FLAG; climbs by ACCN each window and wraps at 2048.", "{=u16}", regs.i1cnt());
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/I1cntPha", desc = "Conversion counter sub-phase that t_CONV is measured from.", "{=u16}", regs.i1cntpha());
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/ReadAtUs", desc = "Timestamp of the reading in us, simulation time under HIL.", "{=u64}", regs.read_at().as_micros());
                 }
 
                 if let (Some(window), Some(measurement)) = (latest_window, latest_measurement) {
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/CurrentSumUv", desc = "Shunt voltage summed over the window, in uV, discharge positive and before the calibrated offset is taken off.", "{=i32}", window.current_sum_microvolts);
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/CorrectedSumUv", desc = "The same sum with the calibrated offset removed. Equal to the raw sum until a calibration run has been accepted.", "{=i32}", window.current_sum_microvolts - calibrator.offset_sum_microvolts());
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/BattSumUv", desc = "BATT-tap voltage summed over the window, in uV. Divide by ACCN for the mean tap reading.", "{=i32}", window.batt_sum_microvolts);
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/WindowsElapsed", desc = "Windows this reading covers. 1 is clean; more means windows were overwritten before the task read them and their charge is being approximated.", "{=u16}", window.windows_elapsed);
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/ConversionNs", desc = "Conversion time behind this window, in ns. Nominally 1000000. Pinned exactly there every window means the measurement was rejected and the nominal fallback is in use -- cross-check HvPlate/Shunt/Desyncs.", "{=u32}", window.conversion_nanos);
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/DurationUs", desc = "Wall time this window accounts for, in us. Nominally 32000 for one window at ACCN=32.", "{=u64}", window.duration_nanos() / 1_000);
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/CurrentSumUv", desc = "Raw shunt voltage summed over the window, in uV. Positive is discharge.", "{=i32}", window.current_sum_microvolts);
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/CorrectedSumUv", desc = "Shunt voltage sum with the calibrated offset removed, in uV.", "{=i32}", window.current_sum_microvolts - calibrator.offset_sum_microvolts());
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/BattSumUv", desc = "BATT-tap voltage summed over the window, in uV.", "{=i32}", window.batt_sum_microvolts);
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/WindowsElapsed", desc = "Windows this reading covers; above 1 means some were missed.", "{=u16}", window.windows_elapsed);
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/ConversionNs", desc = "Conversion time behind this window, in ns; nominally 1000000.", "{=u32}", window.conversion_nanos);
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/DurationUs", desc = "Time this window accounts for, in us.", "{=u64}", window.duration_nanos() / 1_000);
                     defmt_monitor::monitor!("HvPlate/Shunt/Window/CurrentAmps", desc = "Mean current across the window, in amps. Positive is discharge.", "{=f32}", measurement.shunt_current.get::<ampere>());
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/BattVolts", desc = "Mean BATT-side voltage across the window, off the 2950's divider -- not the segments' cell sum. Not behind Calibrated: the BATT tap needs no offset.", "{=f32}", window.batt_voltage().get::<volt>());
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/ChargeUc", desc = "Charge moved in this window, in microcoulombs. This is what the coulomb count integrates.", "{=i64}", measurement.charge_microcoulombs);
-                    defmt_monitor::monitor!("HvPlate/Shunt/Window/Calibrated", desc = "Whether a shunt calibration has been accepted. False means CorrectedSumUv is uncorrected and the coulomb count is not running at all.", "{=bool}", measurement.calibrated);
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/BattVolts", desc = "Mean BATT-side voltage across the window, in volts.", "{=f32}", window.batt_voltage().get::<volt>());
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/ChargeUc", desc = "Charge moved in this window, in microcoulombs.", "{=i64}", measurement.charge_microcoulombs);
+                    defmt_monitor::monitor!("HvPlate/Shunt/Window/Calibrated", desc = "Whether a shunt calibration has been accepted.", "{=bool}", measurement.calibrated);
                 }
             }
         }

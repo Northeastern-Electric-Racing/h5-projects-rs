@@ -23,7 +23,6 @@ pub async fn segments_debug() {
     let pwm_ready = segments::cache().get_pwm().nice().ready().await;
     let status_c_ready = segments::cache().get_status_c().nice().ready().await;
     let s_voltages_ready = segments::cache().get_s_voltages().nice().ready().await;
-    let _fault_counts = segments::cache().get_fault_counts();
 
     // Wait until the analyzer has been written to at least once.
     let analyzer = pack::analyzer::analyzer().ready().await;
@@ -114,8 +113,8 @@ pub async fn segments_debug() {
             }
         }
 
-        #[cfg(defmt_monitor)]
-        '_defmt_monitor: {
+        if cfg!(defmt_monitor) {
+            let fault_counts = segments::cache().get_fault_counts();
             for chip in ChipId::iter() {
                 // Chip-level logs.
                 defmt_monitor::monitor!(["SegmentDebug/Chips/Chip{=u8}/Segment", chip.as_u8()], desc = "What segment this chip is on (0 through 4).", "{=u8}", chip.segment().as_u8());
@@ -123,7 +122,7 @@ pub async fn segments_debug() {
 
                 let volts = filtered_cell_voltages.data().chip(chip);
                 let temps = redundant_aux.data().chip(chip).to_temps().cell_temperatures;
-                let comparison_fault_counts = _fault_counts.chip(chip).csxflt.idx_by_cell();
+                let comparison_fault_counts = fault_counts.chip(chip).csxflt.idx_by_cell();
 
                 for cell in CellId::iter() {
                     // Cell-level logs.

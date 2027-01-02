@@ -180,8 +180,7 @@ pub async fn state_machine_task() -> ! {
     loop {
         STATE.tick();
 
-        #[cfg(defmt_monitor)]
-        '_defmt_monitor: {
+        if cfg!(defmt_monitor) {
             defmt_monitor::monitor!("StateMachine/state", desc = "Current BmsState", "{}", state());
         }
 

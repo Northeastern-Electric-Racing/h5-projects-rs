@@ -191,7 +191,7 @@ pub mod current {
             Self { amps: inner.value }
         }
         /// Computes the absolute value of this.
-        pub const fn abs(&mut self) -> Self {
+        pub const fn abs(self) -> Self {
             Self { amps: self.amps.abs() }
         }
         /// Gets this data in units of Amps. This is just a wrapper around `.get::<ampere>()`, but it looks nicer.
@@ -257,8 +257,7 @@ pub mod resistance {
         pub const fn from_inner(inner: UomResistance) -> Self {
             Self { ohms: inner.value }
         }
-        /// This resistance as a whole number of nanoohms, rounded. For the integer paths that have to
-        /// stay exact and so cannot carry the `f32`. Only meaningful for a positive resistance.
+        /// This resistance in nanoohms, rounded, for integer paths that must stay exact. Assumes a positive resistance.
         pub const fn round_to_nanoohms(self) -> i64 {
             (self.ohms / consts::scalers::NANO + 0.5_f32) as i64
         }

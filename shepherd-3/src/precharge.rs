@@ -223,7 +223,7 @@ mod task {
                     (precharge.tick(now, inputs, shutdown_closed), weld_detector.tick(now, inputs, relay_open))
                 }
 
-                // HIL: The sim time is not gauranteed to be present so we need to hold/reset the statemachines.
+                // HIL: sim time may be absent, so hold/reset the state machines.
                 #[cfg(feature = "hil")]
                 match crate::hil::sim_time::now() {
                     Some(now) => (precharge.tick(now, inputs, shutdown_closed), weld_detector.tick(now, inputs, relay_open)),
@@ -253,7 +253,7 @@ mod task {
                 defmt::trace!("HvPlate: precharge: {}", precharge.requested_state());
 
                 // The AIRs may close on a reported TS, so which instrument supplied it is safety-relevant.
-                defmt_monitor::monitor!("HvPlate/Precharge/TsSource", desc = "Which instrument supplied the TS voltage the AIRs are decided on. Anything but Plate means the bus is being judged from across the contactor; None means no source has one.", "{}", inputs.ts.map(|ts| ts.from));
+                defmt_monitor::monitor!("HvPlate/Precharge/TsSource", desc = "Which instrument supplied the TS voltage the AIRs are decided on.", "{}", inputs.ts.map(|ts| ts.from));
 
                 let (ts, batt) = (precharge.ts_average(), precharge.batt_average());
                 let ratio = match (ts, batt) {
@@ -261,19 +261,14 @@ mod task {
                     _ => f32::NAN,
                 };
                 defmt_monitor::monitor!("HvPlate/Precharge/RequestedRelayState", desc = "Precharge supervisor state", "{}", precharge.requested_state());
-                defmt_monitor::monitor!("HvPlate/Precharge/TsVolts", desc = "Averaged TS voltage, in volts. NaN means no source has ever reported one, which is not the same as a bus at 0 V.", "{=f32}", ts.unwrap_or(f32::NAN));
-                defmt_monitor::monitor!("HvPlate/Precharge/BattVolts", desc = "Averaged pack voltage, in volts, off the 2950's BATT divider -- not the segments' cell sum. NaN until the plate has read BATT.", "{=f32}", batt.unwrap_or(f32::NAN));
-                defmt_monitor::monitor!("HvPlate/Precharge/Ratio", desc = "Averaged TS voltage as a fraction of averaged BATT-side voltage. NaN when either is unknown.", "{=f32}", ratio);
-                defmt_monitor::monitor!("HvPlate/Precharge/Weld", desc = "Welded-contact verdict. Unknown means the test could not run, not that the contacts are fine.", "{}", detected_weld_state);
-                defmt_monitor::monitor!(
-                    "HvPlate/Precharge/PlateAgeMs",
-                    desc = "Age of the plate's BATT reading when precharge looked, in ms. This is what PLATE_MAX_AGE is judged against: once it reaches that, the reading is dropped and precharge loses the input entirely. Compare the two to see how much headroom is actually left. NaN before the plate has read once.",
-                    "{=f32}",
-                    inputs.batt.map_or(f32::NAN, |batt| batt.age().as_millis() as f32)
-                );
+                defmt_monitor::monitor!("HvPlate/Precharge/TsVolts", desc = "Averaged TS voltage, in volts.", "{=f32}", ts.unwrap_or(f32::NAN));
+                defmt_monitor::monitor!("HvPlate/Precharge/BattVolts", desc = "Averaged BATT-side voltage off the 2950's divider, in volts.", "{=f32}", batt.unwrap_or(f32::NAN));
+                defmt_monitor::monitor!("HvPlate/Precharge/Ratio", desc = "Averaged TS voltage as a fraction of averaged BATT-side voltage.", "{=f32}", ratio);
+                defmt_monitor::monitor!("HvPlate/Precharge/Weld", desc = "Welded-contact verdict; Unknown means the test could not run.", "{}", detected_weld_state);
+                defmt_monitor::monitor!("HvPlate/Precharge/PlateAgeMs", desc = "Age of the plate's BATT reading when precharge looked, in ms; it is dropped past PLATE_MAX_AGE.", "{=f32}", inputs.batt.map_or(f32::NAN, |batt| batt.age().as_millis() as f32));
                 #[cfg(feature = "hil")]
-                defmt_monitor::monitor!("HvPlate/Precharge/SimClock", desc = "Whether simulation time is available. False until RDHILTIME has been answered, and while it is false the relay cannot close however charged the bus looks.", "{=bool}", crate::hil::sim_time::now().is_some());
-                defmt_monitor::monitor!("HvPlate/Precharge/RelayState", desc = "What the 2950 last acknowledged about GPO4, which is not necessarily what the contacts are doing.", "{}", relay_detected_state);
+                defmt_monitor::monitor!("HvPlate/Precharge/SimClock", desc = "Whether simulation time is available; the relay cannot close until it is.", "{=bool}", crate::hil::sim_time::now().is_some());
+                defmt_monitor::monitor!("HvPlate/Precharge/RelayState", desc = "What the 2950 last acknowledged about GPO4.", "{}", relay_detected_state);
             }
         }
     }
